@@ -1,0 +1,6 @@
+.DS_Store
+build/
+my_runs/
+__pycache__/
+*.pyc
+examples/*/output/run.log
