@@ -78,7 +78,219 @@ const char* taperName(FaultTaper t) {
   }
 }
 
+
+const char* profileName(FaultProfile p) {
+  switch (p) {
+    case FaultProfile::InclinedShear: return "inclined shear";
+    case FaultProfile::Trishear: return "trishear";
+    case FaultProfile::Elastic: return "elastic dislocation";
+    case FaultProfile::FaultBend: return "fault-bend fold";
+    case FaultProfile::DetachmentFold: return "detachment fold";
+    default: return "decay";
+  }
+}
+
+/// Inclined shear: hanging-wall subsidence at distance x (m) from the
+/// trace, relative to that at the trace, for a listric fault of surface
+/// dip tan(dip) = tand flattening at depth d, with shear lines at tans =
+/// tan(shear angle from the vertical) leaning towards the fault
+double inclinedShearShape(double x, double tand, double d, double tans) {
+  if (x <= 0)
+    return 1.0;
+  double k = tand / d;
+  // Where the shear line through x meets the fault: xi + depth(xi) tans = x
+  double lo = 0, hi = x;
+  for (int it = 0; it < 60; it++) {
+    double mid = 0.5 * (lo + hi);
+    double f = mid + d * (1.0 - dm::exp(-k * mid)) * tans - x;
+    if (f > 0)
+      hi = mid;
+    else
+      lo = mid;
+  }
+  return dm::exp(-k * 0.5 * (lo + hi)); // Fault slope there / at the trace
+}
+
+/// Trishear: vertical surface velocity at signed distance x (m; > 0 on the
+/// hanging-wall side) per unit of reverse slip, relative to that of the
+/// rigid hanging wall (sin(dip)); upper tip at depth tip, apex half-angle
+/// tangent m (linear velocity field, Zehnder and Allmendinger 2000)
+double trishearShape(double x, double sind, double cosd, double tip,
+  double m) {
+  double tx = tip * cosd / sind; // Tip below x = tx
+  double px = x - tx, pz = tip; // Point relative to the tip (z up)
+  double lx = -px * cosd + pz * sind; // Up-dip
+  double ly = px * sind + pz * cosd; // Towards the hanging wall
+  double vx, vy;
+  if (lx <= 0 || ly >= lx * m) {
+    vx = ly > 0 ? 1.0 : 0.0;
+    vy = 0;
+  }
+  else if (ly <= -lx * m) {
+    vx = 0;
+    vy = 0;
+  }
+  else {
+    double r = ly / (lx * m);
+    vx = 0.5 * (r + 1.0);
+    vy = 0.25 * m * (r * r - 1.0);
+  }
+  return (vx * sind + vy * cosd) / sind;
+}
+
+// Okada (1985) surface displacement of a rectangular dislocation in an
+// elastic half-space (Poisson's ratio nu)
+struct OkadaTerms {
+  double sd, cd, nu;
+};
+
+double okI5(const OkadaTerms& o, double xi, double eta, double q, double r,
+  double db) {
+  if (o.cd > 1e-12) {
+    if (xi == 0)
+      return 0.0;
+    double x = std::sqrt(xi * xi + q * q);
+    return (1 - 2 * o.nu) * 2.0 / o.cd * std::atan((eta * (x + q * o.cd) +
+      x * (r + x) * o.sd) / (xi * (r + x) * o.cd));
+  }
+  return -(1 - 2 * o.nu) * xi * o.sd / (r + db);
+}
+
+double okI4(const OkadaTerms& o, double eta, double q, double r, double db) {
+  (void)q;
+  if (o.cd > 1e-12)
+    return (1 - 2 * o.nu) / o.cd * (std::log(std::max(r + db, 1e-12)) -
+      o.sd * std::log(std::max(r + eta, 1e-12)));
+  return -(1 - 2 * o.nu) * q / (r + db);
+}
+
+double okI1(const OkadaTerms& o, double xi, double eta, double q, double r) {
+  double db = eta * o.sd - q * o.cd;
+  if (o.cd > 1e-12)
+    return (1 - 2 * o.nu) * (-xi / (o.cd * (r + db))) - o.sd / o.cd *
+      okI5(o, xi, eta, q, r, db);
+  return -(1 - 2 * o.nu) / 2 * xi * q / ((r + db) * (r + db));
+}
+
+double okI3(const OkadaTerms& o, double eta, double q, double r) {
+  double yb = eta * o.cd + q * o.sd;
+  double db = eta * o.sd - q * o.cd;
+  double le = std::log(std::max(r + eta, 1e-12));
+  if (o.cd > 1e-12)
+    return (1 - 2 * o.nu) * (yb / (o.cd * (r + db)) - le) + o.sd / o.cd *
+      okI4(o, eta, q, r, db);
+  return (1 - 2 * o.nu) / 2 * (eta / (r + db) + yb * q / ((r + db) *
+    (r + db)) - le);
+}
+
+double okI2(const OkadaTerms& o, double eta, double q, double r) {
+  return (1 - 2 * o.nu) * (-std::log(std::max(r + eta, 1e-12))) -
+    okI3(o, eta, q, r);
+}
+
+/// Displacement (along strike, across it away from the dip direction, up)
+/// at one corner term (xi, eta) for strike slip u1 and dip slip u2
+void okadaCorner(const OkadaTerms& o, double xi, double eta, double q,
+  double u1, double u2, double u[3]) {
+  double r = std::sqrt(xi * xi + eta * eta + q * q);
+  double re = std::max(r + eta, 1e-12), rx = std::max(r + xi, 1e-12);
+  double db = eta * o.sd - q * o.cd;
+  double at = q != 0 ? std::atan(xi * eta / (q * r)) : 0.0;
+  double i1 = okI1(o, xi, eta, q, r);
+  // Strike slip
+  double xs = xi * q / (r * re) + at + i1 * o.sd;
+  double ys = (eta * o.cd + q * o.sd) * q / (r * re) + q * o.cd / re +
+    okI2(o, eta, q, r) * o.sd;
+  double zs = db * q / (r * re) + q * o.sd / re +
+    okI4(o, eta, q, r, db) * o.sd;
+  // Dip slip
+  double xd = q / r - okI3(o, eta, q, r) * o.sd * o.cd;
+  double yd = (eta * o.cd + q * o.sd) * q / (r * rx) + o.cd * at -
+    i1 * o.sd * o.cd;
+  double zd = db * q / (r * rx) + o.sd * at -
+    okI5(o, xi, eta, q, r, db) * o.sd * o.cd;
+  double c = -1.0 / (2.0 * PI);
+  u[0] = c * (u1 * xs + u2 * xd);
+  u[1] = c * (u1 * ys + u2 * yd);
+  u[2] = c * (u1 * zs + u2 * zd);
+}
+
+/// Surface displacement at (x, y) of a fault whose lower edge runs from
+/// (0, 0) to (len, 0) at depth d, width w up-dip (towards + y)
+void okadaSurface(const OkadaTerms& o, double x, double y, double d,
+  double len, double w, double u1, double u2, double u[3]) {
+  double p = y * o.cd + d * o.sd;
+  double q = y * o.sd - d * o.cd;
+  double a[3], b[3], c[3], e[3];
+  okadaCorner(o, x, p, q, u1, u2, a);
+  okadaCorner(o, x, p - w, q, u1, u2, b);
+  okadaCorner(o, x - len, p, q, u1, u2, c);
+  okadaCorner(o, x - len, p - w, q, u1, u2, e);
+  for (int i = 0; i < 3; i++)
+    u[i] = a[i] - b[i] - c[i] + e[i];
+}
+
 } // namespace
+
+/// Elastic dislocation: response (and lateral motion) of a fault from the
+/// Okada solution, the trace cut into patches with the slip tapered
+void elasticResponse(Fault& fault, int nx, int ny, float cellside,
+  const vector<V2>& pts, const vector<V2>& dir, const vector<double>& len,
+  const vector<double>& cum, double total, V2 hmotion) {
+  OkadaTerms o;
+  double dip = fault.dip * PI / 180.0;
+  o.sd = dm::sin(dip);
+  o.cd = dm::cos(dip);
+  o.nu = 0.25;
+  double cotd = o.cd / o.sd;
+  double top = std::max((double)fault.tip, 0.1 * cellside);
+  double bottom = std::max((double)fault.bottom, top + cellside);
+  double width = (bottom - top) / o.sd;
+  fault.response.zeros(nx, ny);
+  if (fault.lateral) {
+    fault.ux.zeros(nx, ny);
+    fault.uy.zeros(nx, ny);
+  }
+  double plen = total / 40.0; // Patch length with a taper
+  for (size_t k = 0; k < dir.size(); k++) {
+    int nsub = fault.taper == FaultTaper::None ? 1 :
+      std::max(1, (int)std::ceil(len[k] / plen - 1e-9));
+    double sl = len[k] / nsub;
+    V2 nk = hwNormal(dir[k], fault.hwside); // Dip direction
+    V2 sv = { -nk.y, nk.x }; // Strike: dips to its right
+    V2 away = { -nk.x, -nk.y };
+    double u1 = dot(hmotion, sv); // Left-lateral > 0
+    double u2 = -dot(hmotion, nk) / o.cd; // Reverse > 0
+    for (int m = 0; m < nsub; m++) {
+      double s0 = m * sl;
+      double smid = cum[k] + s0 + sl / 2.0;
+      double taper = 1;
+      if (fault.taper != FaultTaper::None) {
+        double u = 2.0 * smid / total - 1.0;
+        double e = std::max(0.0, 1.0 - u * u);
+        taper = fault.taper == FaultTaper::Bell ? e * e : std::sqrt(e);
+      }
+      if (taper <= 0)
+        continue;
+      // Patch start along the strike vector, lower edge below it
+      V2 a = pts[k] + (fault.hwside > 0 ? s0 : s0 + sl) * dir[k];
+      V2 b0 = a + (bottom * cotd) * nk;
+      for (int j = 0; j < ny; j++)
+        for (int i = 0; i < nx; i++) {
+          V2 p = { i * (double)cellside, j * (double)cellside };
+          V2 r = p - b0;
+          double u[3];
+          okadaSurface(o, dot(r, sv), dot(r, away), bottom, sl, width,
+            u1 * taper, u2 * taper, u);
+          fault.response(i, j) += (float)u[2];
+          if (fault.lateral) {
+            fault.ux(i, j) += (float)(u[0] * sv.x + u[1] * away.x);
+            fault.uy(i, j) += (float)(u[0] * sv.y + u[1] * away.y);
+          }
+        }
+    }
+  }
+}
 
 /// Compute the vertical displacement per m of slip of one fault
 bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
@@ -107,7 +319,7 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
   fault.length = (float)total;
 
   // Horizontal motion of the hanging-wall side per m of slip, from the rake,
-  // relative to the reference strike: FAULT_STRIKE (azimuth, degrees
+  // relative to the reference strike: strike (azimuth, degrees
   // clockwise from north) or else the overall trace direction (first to
   // last point)
   V2 rref = unit(pts[npts - 1] - pts[0]);
@@ -124,6 +336,7 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
   double strikeslip = -dm::cos(rake); // > 0: dextral
   V2 dipmotion = opening * nref;
   V2 ssmotion = strikeslip * rotCW(nref);
+  V2 hmotion = dipmotion + ssmotion; // Hanging wall relative to footwall
   double tandip = dm::sin(dip) / dm::cos(dip);
 
   // Per m of slip at each segment:
@@ -141,8 +354,23 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
   double ratio = fault.fwratio > 0 ? fault.fwratio : 0.0;
   double hwshare = 1.0 / (1.0 + ratio);
   double fwshare = ratio / (1.0 + ratio);
+  double sind = dm::sin(dip), cosd = dm::cos(dip);
+  double shear = fault.shearangle * PI / 180.0;
+  double tanshear = dm::cos(shear) / dm::sin(shear); // From the vertical
+  double halfapex = fault.triangle * PI / 360.0;
+  double tanapex = dm::sin(halfapex) / dm::cos(halfapex);
+  // Fault bend: surface ends of the axial surfaces of the upper and lower
+  // bends (distance from the trace on the hanging-wall side)
+  double kink = cosd / sind + sind / (1.0 + cosd); // cot(dip) + tan(dip/2)
+  double band0 = fault.flat * kink, band1 = fault.detach * kink;
+  bool sheet = fault.profile == FaultProfile::FaultBend && fault.flat > 0;
 
   fault.response.set_size(nx, ny);
+  if (fault.lateral) {
+    fault.ux.set_size(nx, ny);
+    fault.uy.set_size(nx, ny);
+    fault.side.set_size(nx, ny);
+  }
   for (int j = 0; j < ny; j++) {
     for (int i = 0; i < nx; i++) {
       V2 p = { i * (double)cellside, j * (double)cellside };
@@ -218,11 +446,62 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
       // Across the fault: share of the throw and the sag, decaying with
       // distance
       double expdecay = dm::exp(-dist / decay);
-      double dz = hangingwall ? -throwunit * hwshare : throwunit * fwshare;
-      dz -= sagunit;
-      fault.response(i, j) = (float)(dz * expdecay * taper);
+      double xs = hangingwall ? dist : -dist;
+      bool band = xs >= band0 && xs < band1;
+      if (fault.profile == FaultProfile::FaultBend) {
+        double dz = band ? -throwunit : 0.0;
+        dz -= sagunit * expdecay;
+        fault.response(i, j) = (float)(dz * taper);
+      }
+      else if (fault.profile == FaultProfile::DetachmentFold) {
+        double w = fault.foldwidth;
+        double shape = dist < w ? 0.5 * (1.0 + dm::cos(PI * dist / w)) : 0.0;
+        double dz = -throwunit / sind * fault.detach / w * shape;
+        dz -= sagunit * expdecay;
+        fault.response(i, j) = (float)(dz * taper);
+      }
+      else if (fault.profile == FaultProfile::InclinedShear ||
+          fault.profile == FaultProfile::Trishear) {
+        double dz;
+        if (fault.profile == FaultProfile::InclinedShear)
+          dz = hangingwall ? -throwunit * hwshare * inclinedShearShape(dist,
+            tandip, fault.detach, tanshear) : throwunit * fwshare * expdecay;
+        else {
+          double g = trishearShape(hangingwall ? dist : -dist, sind, cosd,
+            fault.tip, tanapex);
+          dz = -throwunit * hwshare * g * (hangingwall ? expdecay : 1.0);
+          if (!hangingwall)
+            dz += throwunit * fwshare * expdecay;
+        }
+        dz -= sagunit * expdecay;
+        fault.response(i, j) = (float)(dz * taper);
+      }
+      else {
+        double dz = hangingwall ? -throwunit * hwshare : throwunit * fwshare;
+        dz -= sagunit;
+        fault.response(i, j) = (float)(dz * expdecay * taper);
+      }
+
+      // Lateral motion: half of it on each side, the other way
+      if (fault.lateral) {
+        bool beyond = (kbest == 0 && traw < 0) ||
+          (kbest == nseg - 1 && traw > 1);
+        fault.side(i, j) = beyond ? 0 : (hangingwall || sheet ? 1 : -1);
+        double f = (hangingwall ? 0.5 : -0.5) * taper;
+        if (fault.profile == FaultProfile::FaultBend) // Sheet over footwall
+          f = hangingwall || sheet ? (band ? 1.0 : 1.0 / cosd) * taper : 0.0;
+        else if (fault.profile == FaultProfile::DetachmentFold)
+          f /= cosd; // Shortening: 1 per m of slip
+        if (fault.latdecay > 0)
+          f *= dm::exp(-dist / fault.latdecay);
+        fault.ux(i, j) = (float)(f * hmotion.x);
+        fault.uy(i, j) = (float)(f * hmotion.y);
+      }
     }
   }
+  if (fault.profile == FaultProfile::Elastic)
+    elasticResponse(fault, nx, ny, cellside, pts, dir, len, cum, total,
+      hmotion);
   return true;
 }
 
@@ -230,23 +509,29 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
 bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
   std::ostream& ostr) {
   faults_.clear();
+  slip_.clear();
+  linked_.clear();
+  absorbed_.clear();
+  nx_ = nx;
+  ny_ = ny;
+  cellside_ = cellside;
   size_t nf = in.factor.n_elem;
   if (nf == 0)
     return true;
 
   if (in.trace.size() < nf) {
-    ostr << "ERROR: FAULT_TRACE missing: " << in.trace.size() <<
-      " traces for " << nf << " FAULT_FACTOR groups" << endl;
+    ostr << "ERROR: [[fault]]: " << in.trace.size() <<
+      " traces for " << nf << " faults" << endl;
     return false;
   }
 
   for (size_t i = 0; i < nf; i++) {
     Fault f;
-    string id = "Fault " + to_string(i + 1) + ": ";
+    string id = "[[fault]] " + to_string(i + 1) + ": ";
     f.factor = in.factor(i);
     f.trace = in.trace[i];
     if (f.trace.size() < 2) {
-      ostr << "ERROR: " << id << "FAULT_TRACE needs at least 2 points (x y)"
+      ostr << "ERROR: " << id << "trace needs at least 2 points (x y)"
         << endl;
       return false;
     }
@@ -255,7 +540,7 @@ bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
     if (type == 0)
       type = 1;
     if (type < 1 || type > 5) {
-      ostr << "ERROR: " << id << "FAULT_TYPE must be 1 to 5" << endl;
+      ostr << "ERROR: " << id << "unknown type" << endl;
       return false;
     }
     f.type = (FaultType)type;
@@ -272,7 +557,7 @@ bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
     if (dip == 0)
       dip = strikeslip ? 70.0F : (f.type == FaultType::Reverse ? 45.0F : 60.0F);
     if (dip <= 0 || dip >= 90) {
-      ostr << "ERROR: " << id << "FAULT_DIP must be between 0 and 90 degrees"
+      ostr << "ERROR: " << id << "dip must be between 0 and 90 degrees"
         << endl;
       return false;
     }
@@ -296,7 +581,7 @@ bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
     if (taper == 0)
       taper = 1;
     if (taper < 1 || taper > 3) {
-      ostr << "ERROR: " << id << "FAULT_TAPER must be 1 to 3" << endl;
+      ostr << "ERROR: " << id << "unknown taper" << endl;
       return false;
     }
     f.taper = (FaultTaper)taper;
@@ -304,13 +589,180 @@ bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
     if (i < in.time_curve.size())
       f.time_curve = in.time_curve[i];
 
-    if (!faultResponse(f, nx, ny, cellside)) {
-      ostr << "ERROR: " << id << "invalid FAULT_TRACE (repeated point?)"
+    f.lateral = at(in.lateral, i) != 0;
+    f.latdecay = at(in.lateral_decay, i);
+    if (f.latdecay < 0) {
+      ostr << "ERROR: " << id << "lateral_decay must be 0 (rigid "
+        "blocks) or more (m)" << endl;
+      return false;
+    }
+
+    int profile = (int)at(in.profile, i);
+    if (profile == 0)
+      profile = 1;
+    if (profile < 1 || profile > 6) {
+      ostr << "ERROR: " << id << "unknown profile" << endl;
+      return false;
+    }
+    f.profile = (FaultProfile)profile;
+    float detach = at(in.detach_depth, i);
+    f.detach = detach == 0 ? 6000.0F : detach;
+    float shear = at(in.shear_angle, i);
+    f.shearangle = shear == 0 ? 60.0F : shear;
+    f.tip0 = at(in.tip_depth, i);
+    f.tip = f.tip0;
+    float apex = at(in.trishear_angle, i);
+    f.triangle = apex == 0 ? 60.0F : apex;
+    f.propagation = at(in.propagation, i);
+    float bottom = at(in.bottom_depth, i);
+    f.bottom = bottom == 0 ? 10000.0F : bottom;
+    f.flat = at(in.flat_depth, i);
+    float width = at(in.fold_width, i);
+    f.foldwidth = width == 0 ? 2.0F * f.detach : width;
+    if (!(f.flat >= 0) || !(f.foldwidth > 0) ||
+        (f.profile == FaultProfile::FaultBend && !(f.flat < f.detach))) {
+      ostr << "ERROR: " << id << "flat_depth must be 0 or more and "
+        "above detachment_depth, fold_width above 0" << endl;
+      return false;
+    }
+    if (!(f.detach > 0) || !(f.shearangle > 0) || !(f.shearangle <= 90) ||
+        !(f.tip0 >= 0) || !(f.triangle > 0) || !(f.triangle < 180) ||
+        !(f.propagation >= 0) || !(f.bottom > f.tip0)) {
+      ostr << "ERROR: " << id << "detachment_depth must be above 0, "
+        "shear_angle above 0 and up to 90 degrees, tip_depth 0 "
+        "or more, trishear_angle between 0 and 180 degrees, "
+        "propagation 0 or more and bottom_depth below the tip"
         << endl;
       return false;
     }
+
+    if (!faultResponse(f, nx, ny, cellside)) {
+      ostr << "ERROR: " << id << "invalid trace (repeated point?)"
+        << endl;
+      return false;
+    }
+    int link = (int)at(in.link, i);
+    if (link != 0) {
+      if (link < 1 || link > (int)nf || link == (int)i + 1) {
+        ostr << "ERROR: " << id << "link_to must be the number of another "
+          "fault (1 to " << nf << ")" << endl;
+        return false;
+      }
+      f.link = link - 1;
+      f.link_threshold = at(in.link_threshold, i);
+      if (f.link_threshold < 0) {
+        ostr << "ERROR: " << id << "link_threshold must be 0 or more "
+          "(m of slip)" << endl;
+        return false;
+      }
+    }
     faults_.push_back(f);
   }
+
+  // Check that linked traces can be joined, with the hanging wall on the
+  // same side
+  for (size_t i = 0; i < nf; i++) {
+    const Fault& f = faults_[i];
+    if (f.link < 0)
+      continue;
+    const Fault& g = faults_[f.link];
+    string id = "[[fault]] " + to_string(i + 1) + ": ";
+    Curve joined;
+    bool reversed = false;
+    if (!joinTraces(f.trace, g.trace, joined, reversed)) {
+      ostr << "ERROR: " << id << "trace cannot be joined to that of fault " <<
+        f.link + 1 << " (one lies inside the other along strike)" << endl;
+      return false;
+    }
+    if ((reversed ? -g.hwside : g.hwside) != f.hwside) {
+      ostr << "ERROR: " << id << "hanging wall of fault " << f.link + 1 <<
+        " is on the other side: they cannot be linked" << endl;
+      return false;
+    }
+  }
+  slip_.assign(nf, 0.0);
+  linked_.assign(nf, false);
+  absorbed_.assign(nf, false);
+  rx_.reset();
+  ry_.reset();
+  if (lateral()) {
+    rx_.zeros(nx, ny);
+    ry_.zeros(nx, ny);
+  }
+  return true;
+}
+
+/// Join two fault traces into one
+bool joinTraces(const Curve& a, const Curve& b, Curve& joined,
+  bool& reversed) {
+  joined.clear();
+  reversed = false;
+  if (a.size() < 2 || b.size() < 2)
+    return false;
+  V2 r = unit({ (double)a.back().x - a.front().x,
+    (double)a.back().y - a.front().y });
+  auto u = [&](const Point& p) { return (double)p.x * r.x + (double)p.y * r.y; };
+  Curve bb = b;
+  if (u(bb.back()) < u(bb.front())) {
+    std::reverse(bb.begin(), bb.end());
+    reversed = true;
+  }
+  // Order along strike
+  bool aFirst = u(a.front()) + u(a.back()) <= u(bb.front()) + u(bb.back());
+  const Curve& p = aFirst ? a : bb; // First
+  const Curve& q = aFirst ? bb : a; // Second
+  double ua = u(q.front()); // Cut of the first trace
+  double ub = u(p.back()); // Cut of the second trace
+  auto push = [&](Point pt) {
+    if (joined.empty() || std::hypot((double)pt.x - joined.back().x,
+        (double)pt.y - joined.back().y) > 1e-3)
+      joined.push_back(pt);
+  };
+  if (ua >= ub) { // No overlap: join the tips
+    for (const Point& pt : p) push(pt);
+    for (const Point& pt : q) push(pt);
+    return joined.size() >= 2;
+  }
+  if (ua <= u(p.front()) || ub >= u(q.back()))
+    return false; // One trace inside the other
+  // First trace up to where it passes ua
+  size_t k = 1;
+  while (k < p.size() && u(p[k]) < ua)
+    k++;
+  if (k == p.size())
+    return false;
+  for (size_t m = 0; m < k; m++)
+    push(p[m]);
+  double t = (ua - u(p[k - 1])) / (u(p[k]) - u(p[k - 1]));
+  push({ (float)(p[k - 1].x + t * (p[k].x - p[k - 1].x)),
+    (float)(p[k - 1].y + t * (p[k].y - p[k - 1].y)) });
+  // Second trace from where it passes ub (last crossing)
+  size_t m = q.size() - 1;
+  while (m > 0 && u(q[m - 1]) > ub)
+    m--;
+  if (m == 0)
+    return false;
+  t = (ub - u(q[m - 1])) / (u(q[m]) - u(q[m - 1]));
+  push({ (float)(q[m - 1].x + t * (q[m].x - q[m - 1].x)),
+    (float)(q[m - 1].y + t * (q[m].y - q[m - 1].y)) });
+  for (size_t n = m; n < q.size(); n++)
+    push(q[n]);
+  return joined.size() >= 2;
+}
+
+/// Hard-link fault i to its link_to fault
+bool FaultSet::linkFault(size_t i) {
+  Fault f = faults_[i];
+  const Fault& g = faults_[f.link];
+  bool reversed = false;
+  if (!joinTraces(faults_[i].trace, g.trace, f.trace, reversed))
+    return false;
+  if (!faultResponse(f, nx_, ny_, cellside_))
+    return false;
+  faults_[i] = f;
+  faults_[f.link].factor = 0; // Its slip goes on along the joined fault
+  linked_[i] = true;
+  absorbed_[f.link] = true;
   return true;
 }
 
@@ -324,25 +776,179 @@ bool FaultSet::active() const {
 
 /// Add the vertical displacement of all faults to tectonics
 bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
-  float timeend, Grid& throwinc) const {
+  float timeend, Grid& throwinc, std::ostream& log) {
+  // Hard linkage reached in an earlier interval
+  for (size_t i = 0; i < faults_.size(); i++) {
+    const Fault& f = faults_[i];
+    if (f.link < 0 || linked_[i] || absorbed_[i] || absorbed_[f.link] ||
+      slip_[i] < f.link_threshold)
+      continue;
+    int j = f.link;
+    if (!linkFault(i))
+      return false;
+    log << endl << "  Fault " << i + 1 << " linked to fault " << j + 1 <<
+      " at " << timebeg << " ka (accumulated slip = " << slip_[i] <<
+      " m), joined length = " << faults_[i].length << " m" << endl;
+  }
+
   throwinc.set_size(tectonics.n_rows, tectonics.n_cols);
   throwinc.fill(0.0F);
   float time = (timebeg + timeend) / 2.0F;
-  float timeinc = timeend - timebeg;
-  for (const Fault& f : faults_) {
+  float duration = timeend - timebeg;
+  for (size_t ifault = 0; ifault < faults_.size(); ifault++) {
+    Fault& f = faults_[ifault];
     if (f.response.n_rows != tectonics.n_rows ||
       f.response.n_cols != tectonics.n_cols)
       return false;
-    float slip = f.factor * timeinc *
+    float slip = f.factor * duration *
       interpolateValue(f.time_curve, time, 1.0F);
     if (slip == 0)
       continue;
+    // Blind fault: the tip rises by propagation x slip along the dip
+    // (slip accumulated to the middle of this interval)
+    if (f.propagation > 0 && f.tip0 > 0 &&
+        (f.profile == FaultProfile::Trishear ||
+         f.profile == FaultProfile::Elastic)) {
+      double s = slip_[ifault] + 0.5 * std::fabs((double)slip);
+      float tip = (float)std::max(0.0, f.tip0 - f.propagation * s *
+        dm::sin(f.dip * PI / 180.0));
+      if (tip != f.tip) {
+        f.tip = tip;
+        if (!faultResponse(f, nx_, ny_, cellside_))
+          return false;
+      }
+    }
+    slip_[ifault] += std::fabs((double)slip);
     for (size_t j = 0; j < throwinc.n_cols; j++)
       for (size_t i = 0; i < throwinc.n_rows; i++)
         throwinc(i, j) += slip * f.response(i, j);
+    if (f.lateral) {
+      rx_ += slip * f.ux;
+      ry_ += slip * f.uy;
+    }
   }
   tectonics += throwinc;
   return true;
+}
+
+/// Whether any fault moves the columns horizontally
+bool FaultSet::lateral() const {
+  for (const Fault& f : faults_)
+    if (f.lateral)
+      return true;
+  return false;
+}
+
+/// Source node of every node for the lateral motion accumulated so far
+bool FaultSet::lateralSources(std::vector<int>& src) {
+  int nx = nx_, ny = ny_;
+  int n = nx * ny;
+  src.assign(n, -1);
+  if (rx_.empty()) {
+    for (int k = 0; k < n; k++)
+      src[k] = k;
+    return false;
+  }
+  double cs = cellside_;
+  // Destination of the column of each node: whole cells of its motion
+  // (none: off the grid)
+  vector<int> dst(n, -1);
+  for (int qy = 0; qy < ny; qy++) {
+    for (int qx = 0; qx < nx; qx++) {
+      int q = qy * nx + qx;
+      int dx = qx + (int)std::floor((double)rx_(qx, qy) / cs + 0.5);
+      int dy = qy + (int)std::floor((double)ry_(qx, qy) / cs + 0.5);
+      if (dx < 0 || dx >= nx || dy < 0 || dy >= ny)
+        continue;
+      // Never to the other side of a lateral fault: back towards the
+      // node to the last one on its side
+      for (size_t i = 0; i < faults_.size(); i++) {
+        const Fault& f = faults_[i];
+        if (!f.lateral || f.side.empty() || absorbed_[i])
+          continue;
+        int sq = f.side(qx, qy);
+        int sd = f.side(dx, dy);
+        if (sq == 0 || sd == 0 || sd == sq)
+          continue;
+        int m = std::max(std::abs(qx - dx), std::abs(qy - dy));
+        int ex = dx, ey = dy;
+        for (int t = 1; t <= m; t++) {
+          int cx = ex + (int)std::floor((double)(qx - ex) * t / m + 0.5);
+          int cy = ey + (int)std::floor((double)(qy - ey) * t / m + 0.5);
+          int sc = f.side(cx, cy);
+          if (sc == 0 || sc == sq) {
+            dx = cx;
+            dy = cy;
+            break;
+          }
+        }
+      }
+      dst[q] = dy * nx + dx;
+    }
+  }
+  // Each node takes the column arriving closest to it (the others are
+  // overridden: converging motion); a node no column reaches keeps a copy
+  // of its own (stretched: diverging motion, inflow over the grid edge)
+  vector<double> best(n, 0.0);
+  for (int q = 0; q < n; q++) {
+    int p = dst[q];
+    if (p < 0)
+      continue;
+    double ex = (q % nx - p % nx) * cs + rx_[q];
+    double ey = (q / nx - p / nx) * cs + ry_[q];
+    double e = ex * ex + ey * ey;
+    if (src[p] < 0 || e < best[p]) {
+      src[p] = q;
+      best[p] = e;
+    }
+  }
+  // A node no column reaches (its own column left it) is filled by
+  // stretching the column behind it, upstream of the motion, on the same
+  // side of every lateral fault; that copy then moves with its original.
+  // At the grid edge where the motion comes in, the node keeps its own
+  for (int p = 0; p < n; p++) {
+    if (src[p] >= 0)
+      continue;
+    int px = p % nx, py = p / nx;
+    int ddx, ddy;
+    if (dst[p] >= 0) {
+      ddx = dst[p] % nx - px;
+      ddy = dst[p] / nx - py;
+    }
+    else {
+      ddx = (int)std::floor((double)rx_[p] / cs + 0.5);
+      ddy = (int)std::floor((double)ry_[p] / cs + 0.5);
+    }
+    int ux = px - (ddx > 0) + (ddx < 0), uy = py - (ddy > 0) + (ddy < 0);
+    if ((ddx == 0 && ddy == 0) || ux < 0 || ux >= nx || uy < 0 || uy >= ny)
+      continue;
+    bool same = true;
+    for (size_t i = 0; i < faults_.size() && same; i++) {
+      const Fault& f = faults_[i];
+      if (!f.lateral || f.side.empty() || absorbed_[i])
+        continue;
+      int a = f.side(px, py), b = f.side(ux, uy);
+      same = a == 0 || b == 0 || a == b;
+    }
+    if (same)
+      src[p] = uy * nx + ux;
+  }
+  // The rest of the motion moves with the column
+  Grid rx = rx_, ry = ry_;
+  bool moved = false;
+  double half = cs / 2;
+  for (int p = 0; p < n; p++) {
+    int q = src[p] < 0 ? p : src[p];
+    src[p] = q;
+    int d = dst[q] < 0 ? q : dst[q];
+    double ex = (q % nx - d % nx) * cs + rx[q];
+    double ey = (q / nx - d / nx) * cs + ry[q];
+    rx_[p] = (float)std::min(std::max(ex, -half), half);
+    ry_[p] = (float)std::min(std::max(ey, -half), half);
+    if (q != p)
+      moved = true;
+  }
+  return moved;
 }
 
 /// Print a summary of each fault
@@ -360,7 +966,34 @@ void FaultSet::print(std::ostream& ostr) const {
       " m, footwall ratio = " << f.fwratio << ", taper = " <<
       taperName(f.taper) << endl;
     if (!f.time_curve.empty())
-      ostr << "    Time fault curve entries = " << f.time_curve.size() << endl;
+      ostr << "    Time curve points = " << f.time_curve.size() << endl;
+    if (f.lateral)
+      ostr << "    Columns move laterally, " << (f.latdecay > 0 ?
+        "decay length = " + to_string((int)f.latdecay) + " m" :
+        string("rigid blocks")) << endl;
+    if (f.profile != FaultProfile::Decay) {
+      ostr << "    Profile: " << profileName(f.profile);
+      if (f.profile == FaultProfile::InclinedShear)
+        ostr << ", detachment depth = " << f.detach << " m, shear angle = " <<
+          f.shearangle << " degrees";
+      if (f.profile == FaultProfile::Trishear)
+        ostr << ", apex angle = " << f.triangle << " degrees";
+      if (f.profile == FaultProfile::Trishear ||
+          f.profile == FaultProfile::Elastic)
+        ostr << ", tip depth = " << f.tip0 << " m, P/S = " << f.propagation;
+      if (f.profile == FaultProfile::Elastic)
+        ostr << ", lower edge depth = " << f.bottom << " m";
+      if (f.profile == FaultProfile::FaultBend)
+        ostr << ", lower flat at " << f.detach << " m, upper flat at " <<
+          f.flat << " m";
+      if (f.profile == FaultProfile::DetachmentFold)
+        ostr << ", detachment at " << f.detach << " m, half-width = " <<
+          f.foldwidth << " m";
+      ostr << endl;
+    }
+    if (f.link >= 0)
+      ostr << "    Hard-links to fault " << f.link + 1 << " after " <<
+        f.link_threshold << " m of slip" << endl;
     if (!f.response.empty())
       ostr << "    Per m of slip: max subsidence = " << -f.response.min() <<
         " m, max uplift = " << f.response.max() << " m" << endl;

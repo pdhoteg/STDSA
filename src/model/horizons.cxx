@@ -1,0 +1,134 @@
+/*---------------------------------------------------------------------------*\
+   S  yn                |
+   T  ectonic           |  STDSA: Syn-Tectonic Deformation and
+   D  eformation        |         Sedimentation Architecture
+   S  edimentation      |  Diffusion, channel, wave, growth and fault
+   A  rchitecture       |  driven forward modelling of sedimentary basins
+-------------------------------------------------------------------------------
+Copyright (C) 2026 Prashant Dhote
+-------------------------------------------------------------------------------
+License
+    This file is part of STDSA.
+
+    STDSA is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your
+    option) any later version. It is distributed WITHOUT ANY WARRANTY; see
+    <https://www.gnu.org/licenses/> for details.
+
+Description
+    Horizons
+\*---------------------------------------------------------------------------*/
+
+#include "horizons.h"
+
+using namespace std;
+
+namespace stdsa {
+
+void moveWithColumns(Grid& g, const vector<int>& src, const Grid& told,
+  bool frame) {
+  Grid old = g;
+  for (size_t i = 0; i < g.n_elem; i++)
+    g[i] = frame ? (float)((double)old[src[i]] + told[src[i]] - told[i]) :
+      old[src[i]];
+}
+
+void Horizons::start(const vector<Grid>& written, bool compaction,
+  bool lateral, const Grid& top) {
+  compaction_ = compaction;
+  lateral_ = lateral;
+  if (!on())
+    return;
+  surfaces_ = written;
+  shifts_.assign(surfaces_.size(), Grid(size(top), arma::fill::zeros));
+  cut_.assign(surfaces_.size(), ByteGrid(size(top), arma::fill::zeros));
+  if (lateral_) {
+    written_ = written;
+    offx_.assign(surfaces_.size(), Grid(size(top), arma::fill::zeros));
+    offy_ = offx_;
+  }
+}
+
+void Horizons::beginStep(const Grid& top) {
+  if (!compaction_)
+    return;
+  step_start_ = top;
+  lowest_ = top;
+}
+
+void Horizons::afterProcess(const Grid& top) {
+  if (compaction_)
+    lowest_ = arma::min(lowest_, top);
+}
+
+void Horizons::raise(const Grid& dz) {
+  if (!compaction_)
+    return;
+  step_start_ += dz; // Same frame as the surface
+  lowest_ += dz;
+}
+
+void Horizons::compact(Grid& top, ColumnGrid& columns,
+  const CompactionInput& in, const Grid& tectonics) {
+  compactColumns(top, columns, step_start_, lowest_, in, surfaces_,
+    tectonics, shifts_, cut_);
+}
+
+void Horizons::move(const vector<int>& src, const Grid& told,
+  double cellside, int nx) {
+  if (step_start_.n_elem == told.n_elem)
+    moveWithColumns(step_start_, src, told, false);
+  if (lowest_.n_elem == told.n_elem)
+    moveWithColumns(lowest_, src, told, false);
+  for (size_t k = 0; k < surfaces_.size(); k++) {
+    moveWithColumns(surfaces_[k], src, told, true);
+    moveWithColumns(shifts_[k], src, told, false);
+    ByteGrid c = cut_[k];
+    for (size_t i = 0; i < c.n_elem; i++)
+      cut_[k][i] = c[src[i]];
+    moveWithColumns(offx_[k], src, told, false);
+    moveWithColumns(offy_[k], src, told, false);
+    for (size_t i = 0; i < c.n_elem; i++) {
+      int dx = (int)i % nx - src[i] % nx;
+      int dy = (int)i / nx - src[i] / nx;
+      offx_[k][i] = (float)((double)offx_[k][i] + dx * cellside);
+      offy_[k][i] = (float)((double)offy_[k][i] + dy * cellside);
+    }
+  }
+}
+
+void Horizons::add(const Grid& surface) {
+  if (!on())
+    return;
+  surfaces_.push_back(surface);
+  shifts_.emplace_back(size(surface), arma::fill::zeros);
+  cut_.emplace_back(size(surface), arma::fill::zeros);
+  if (lateral_) {
+    written_.push_back(surface);
+    offx_.emplace_back(size(surface), arma::fill::zeros);
+    offy_.emplace_back(size(surface), arma::fill::zeros);
+  }
+}
+
+void Horizons::write(ResultFile& out) const {
+  if (!on() || shifts_.empty())
+    return;
+  // With lateral motion: the surface as written less the horizon now at
+  // that node (moved with the columns)
+  Volume shift(shifts_[0].n_rows, shifts_[0].n_cols, shifts_.size());
+  for (size_t k = 0; k < shifts_.size(); k++)
+    shift.slice(k) = lateral_ ?
+      Grid(written_[k] - surfaces_[k] + shifts_[k]) : shifts_[k];
+  out.put("HORIZON_SHIFT", shift);
+  if (!lateral_)
+    return;
+  for (size_t k = 0; k < offx_.size(); k++)
+    shift.slice(k) = offx_[k];
+  out.put("HORIZON_DX", shift);
+  for (size_t k = 0; k < offy_.size(); k++)
+    shift.slice(k) = offy_[k];
+  out.put("HORIZON_DY", shift);
+}
+
+} // namespace stdsa

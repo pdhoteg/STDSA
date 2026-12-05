@@ -26,16 +26,16 @@ Description
 
 namespace stdsa {
 
-/// Vertical tectonics keywords as read (one entry per TECT_FACTOR group)
+/// Settings of the tectonics ([[tectonics]]; one entry per group)
 struct TectonicsInput {
-  Vec factor; // TECT_FACTOR: factor of each group
-  Volume map; // TECT_MAP: uplift rate map of each group (m/ka)
-  CurveList time_curve; // TIME_TECT_CURVE: factor vs time
+  Vec factor; // factor: factor of each group
+  Volume map; // map: uplift rate map of each group (m/ka)
+  CurveList time_curve; // time_curve: factor vs time
 };
 
 /// Add the uplift of all groups between timebeg and timeend to tectonics
 bool updateTectonics(Grid& tectonics, // tectonic elevation map (updated)
   float timebeg, float timeend, // times in ka
-  const TectonicsInput& in); // tectonics keywords
+  const TectonicsInput& in); // tectonics settings
 
 } // namespace stdsa

@@ -27,7 +27,9 @@ SECTIONS = {'01_scree_apron': (5.2, 3.5), '15_halfgraben_lake': (5.0, 8.0),
             '17_releasing_bend_trough': (5.0, 7.5),
             '10_lagoon_ring': (5.0, 8.0), '12_pinnacle_field': (4.5, 7.5),
             '13_basin_floor_lobes': (5.0, 10.0),
-            '14_gullied_slope': (4.5, 6.0)}
+            '14_gullied_slope': (4.5, 6.0),
+            '28_offset_fan_belt': (5.0, 5.5),
+            '33_detachment_fold_growth': (5.0, 9.0)}
 
 
 # ------------------------------------------------------------- reading
@@ -66,6 +68,11 @@ def read_gridb(path):
         elif kind == 3:
             nx, ny = u32(), u32()
             out.append((key, floats(nx * ny).reshape(ny, nx).T.copy()))
+        elif kind == 4:
+            pos += 1                                    # as-column flag
+            nx, ny, nz = u32(), u32(), u32()
+            out.append((key, floats(nx * ny * nz).reshape(nz, ny, nx)
+                        .transpose(0, 2, 1).copy()))
         elif kind in (7, 10):
             n = u32()
             out.append((key, data[pos:pos + n].decode()))
@@ -81,6 +88,8 @@ class Result:
         self.diam = []
         self.cellside = 100.0
         steps, cur = [], None
+        self.shift = None
+        self.dx = self.dy = None
         for k, v in recs:
             if k == 'SED_DIAMETERS':
                 self.diam = [float(d) for d in np.atleast_1d(v)]
@@ -99,6 +108,18 @@ class Result:
                 cur['sed'].append(v)
             elif k == 'TECTONICS':
                 cur['tect'] = v
+            elif k == 'FAULT_THROW':
+                cur['throw'] = v
+            elif k == 'FLEX_DEFLECTION':
+                cur['flex'] = v
+            elif k == 'THERMAL_SUBS':
+                cur['thermal'] = v
+            elif k == 'HORIZON_SHIFT':
+                self.shift = v                     # (n, nx, ny)
+            elif k == 'HORIZON_DX':
+                self.dx = v                        # (n, nx, ny), m
+            elif k == 'HORIZON_DY':
+                self.dy = v
         self.steps = steps
         self.names = [TYPE_NAMES.get(round(d, 3), f'{d:g} mm')
                       for d in self.diam]
@@ -113,9 +134,15 @@ class Result:
         n = len(steps)
         self.abs_top = [steps[k]['top'] + cum[k] for k in range(n)]
         surf = [None] * n
+        # Lowering of each surface by the compaction after it was written
+        # (with lateral motion of faults: the surface written less the
+        # horizon moved to the node since)
+        shift = self.shift if self.shift is not None and \
+            len(self.shift) == n else np.zeros((n, nx, ny))
+        self.shift = shift
         for k in range(n):
             # Surfaces moved to their final position ...
-            surf[k] = steps[k]['top'] + cum[-1]
+            surf[k] = steps[k]['top'] + cum[-1] - shift[k]
         # ... and cut by later erosion
         for k in range(n - 2, -1, -1):
             surf[k] = np.minimum(surf[k], surf[k + 1])
@@ -124,6 +151,18 @@ class Result:
         self.frac = np.array([np.array(s['sed']) if s['sed'] else
                               np.zeros((len(self.diam), nx, ny))
                               for s in steps])     # (n, nsed, nx, ny)
+        # Lateral motion: layer k at a node was written at the node it
+        # came from
+        self.lateral = self.dx is not None and self.dy is not None and \
+            len(self.dx) == n and len(self.dy) == n
+        if self.lateral:
+            ix, iy = np.meshgrid(np.arange(nx), np.arange(ny), indexing='ij')
+            for k in range(n):
+                sx = np.clip(ix - np.floor(self.dx[k] / self.cellside + 0.5)
+                             .astype(int), 0, nx - 1)
+                sy = np.clip(iy - np.floor(self.dy[k] / self.cellside + 0.5)
+                             .astype(int), 0, ny - 1)
+                self.frac[k] = self.frac[k][:, sx, sy]
         self.sea = np.array([s.get('sea', 0.0) for s in steps])
         self.time = np.array([s['time'] for s in steps])
 
@@ -176,6 +215,39 @@ def measures(r):
     if dep.any():
         m['median slope on the deposit (%)'] = \
             f'{np.median(slope[dep]) * 100:.2f}'
+    throws = [(s['time'], s['throw']) for s in r.steps[1:] if 'throw' in s]
+    if throws and any(t.any() for _, t in throws):
+        dt = (r.time[-1] - r.time[0]) / max(len(r.steps) - 1, 1)
+
+        def rate(t):
+            sub = -t / dt
+            return (f'max {sub.max():.2f} m/ka, '
+                    f'{(sub > 0.1).sum() * cs * cs / 1e6:.0f} km2 > 0.1 m/ka')
+        m['fault subsidence first step'] = rate(throws[0][1])
+        m['fault subsidence last step'] = rate(throws[-1][1])
+    last = r.steps[-1]
+    if 'flex' in last:
+        w = last['flex']
+        m['flexural deflection at the end (m)'] = \
+            f'{w.min():.2f} to {w.max():.2f} (mean {w.mean():.2f}; ' \
+            'positive down)'
+    if 'thermal' in last:
+        t = last['thermal']
+        m['thermal subsidence at the end (m)'] = \
+            f'{t.min():.2f} to {t.max():.2f} (mean {t.mean():.2f})'
+    if r.lateral:
+        for k, t in ((0, 'base'), (len(r.steps) // 2, 'mid-run layer')):
+            m[f'lateral offset of the {t} (km)'] = \
+                f'x {r.dx[k].min() / 1000:.2f} to {r.dx[k].max() / 1000:.2f}' \
+                f', y {r.dy[k].min() / 1000:.2f} to ' \
+                f'{r.dy[k].max() / 1000:.2f}'
+    elif r.shift.any():
+        k = len(r.steps) // 2
+        thick = tot > 10
+        m['horizon lowering by compaction'] = \
+            f'max {r.shift.max():.2f} m' + (
+                f'; {r.time[k]:g} ka horizon {r.shift[k][thick].mean():.2f} m '
+                'where the deposit is > 10 m' if thick.any() else '')
     return m
 
 

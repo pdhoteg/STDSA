@@ -27,13 +27,13 @@ Description
 
 namespace stdsa {
 
-/// Wave keywords as read (one entry per WAVE_FACTOR group)
+/// Settings of the waves ([[wave]]; one entry per group)
 struct WaveInput {
-  Vec factor; // WAVE_FACTOR: factor of each group
-  float sed_factor = 0; // WAVE_SED_FACTOR: dispersion by waves (all groups)
-  TableList sources; // WAVE_SOURCES: 3 rows (azimuth, amplitude, period)
+  Vec factor; // factor: factor of each group
+  float sed_factor = 0; // sed_factor: dispersion by waves (all groups)
+  TableList sources; // sources: 3 rows (azimuth, amplitude, period)
                      // per source
-  CurveList time_curve; // TIME_WAVE_CURVE: factor vs time
+  CurveList time_curve; // time_curve: factor vs time
 };
 
 /// Waves
@@ -42,34 +42,34 @@ bool simulateWaves(Grid& top, // top (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const WaveInput& in, // wave keywords
-  Grid& erg, // wave energy (updated)
-  Grid& ergvx, // wave energy vector (updated)
-  Grid& ergvy);
+  const WaveInput& in, // wave settings
+  Grid& energy_w, // wave energy (updated)
+  Grid& energy_x, // wave energy vector (updated)
+  Grid& energy_y);
 
 bool waveGroup(Grid& top, // top (updated)
   float cellside, // cell side in m
-  float sealev, // sea level
+  float sea_level, // sea level
   float time, // time [ka]
   float wave_factor, // factor
   const Grid& wave_sources, // sources (3-col: azim, amplit, period)
   const Curve& time_wave_curve,
-  Grid& erg, // energy (updated)
-  Grid& ergvx, // wave energy vector accumulated (updated)
-  Grid& ergvy);
+  Grid& energy_w, // energy (updated)
+  Grid& energy_x, // wave energy vector accumulated (updated)
+  Grid& energy_y);
 
 bool waveSource(Grid& top, // top (updated)
   float cellside, // cell side in m
-  float sealev, // sea level
+  float sea_level, // sea level
   float wave_factor_time, // factor
   const Vec& wave_source, // source (3-col: azim, amplit, period)
-  Grid& erg, // energy (updated)
-  Grid& ergvx, // wave energy vector accumulated (updated)
-  Grid& ergvy);
+  Grid& energy_w, // energy (updated)
+  Grid& energy_x, // wave energy vector accumulated (updated)
+  Grid& energy_y);
 
 /// Find power dissipation in orthogonal grid
 void wavePowerOrtho(const Grid& orthotop, // top
-  float cellside, float sealev, // cell side in m, sea level in m
+  float cellside, float sea_level, // cell side in m, sea level in m
   float wheight, float wperiod, // wave height, wave period
   Grid& orthoerg, // power dissipated (W/m^2) (result)
   Grid& orthoaz); // wave azimuth [deg] (result)

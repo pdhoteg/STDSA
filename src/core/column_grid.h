@@ -66,6 +66,9 @@ public:
   /// Merge the top layer into the one below it and empty it
   void mergeTopLayer();
 
+  /// Every node takes the column of node src[iy * nx + ix]
+  void gather(const std::vector<int>& src);
+
 private:
   size_t index(int ix, int iy) const { return (size_t)iy * nx_ + ix; }
   void allocate(int nx, int ny);

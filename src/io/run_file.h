@@ -17,48 +17,57 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    TOML run files, .grid files
+    Run files (.toml) and map files (.grid, .gridb)
 
-    STDSA runs are given in TOML files. Each file is checked (unknown
-    keys, wrong types, grid sizes) and turned into the keyword text the grid
-    reader reads (KEYWORD = value lines), so the values reach the program exactly as they did from the old keyword input files.
+    A run file is read straight into the settings of the run (ModelInput).
+    Every table and key is checked: unknown keys, wrong kinds of values,
+    missing keys, and maps whose size or geometry differs from the model
+    grid. Relative paths are taken from the current folder, or from the
+    folder of the run file when STDSA_RUN_RELATIVE is set.
 
-    A .grid file holds one grid: an optional header (NX, NY, CELLSIDE,
+    A .grid file holds one map: an optional header (NX, NY, CELLSIDE,
     XORIGIN, YORIGIN, ROTATION), then "NAME =" and NY rows of NX values,
     south row first, values west to east. Header values must agree with
-    the grid data and with the [grid] table of the run. A map may also be
-    a binary .gridb file holding one grid (see gridb.h).
+    the map and with the [grid] table of the run. A .gridb file holds the
+    same in binary form (see gridb.h).
 \*---------------------------------------------------------------------------*/
 
 #pragma once
 
 #include <map>
 #include <string>
-#include <vector>
+
+#include "../core/types.h"
 
 namespace stdsa {
 
-/// Contents of a .grid file
-struct GridFile {
+struct ModelInput;
+
+/// Contents of a map file
+struct MapFile {
   std::string path;
   std::string name; // Keyword before the values (informative)
-  std::vector<std::string> rows; // Value rows as written, south first
-  int nx = 0;
-  int ny = 0;
-  std::map<std::string, std::string> header; // NX, NY, CELLSIDE, ...
+  Grid values; // (ix, iy): west to east, south to north
+  std::map<std::string, std::string> header; // NX, NY, CELLSIDE, ... (text)
 };
 
-/// Read a .grid file. On error return false and set err.
-bool readGridFile(const std::string& path, GridFile& grid, std::string& err);
+/// Read a map file (.grid or .gridb). On error return false and set err.
+bool readMapFile(const std::string& path, MapFile& map, std::string& err);
 
-/// Turn a STDSA run file (.toml) into keyword text.
-/// parentstr: folder relative paths start from ("" = current folder).
-bool tomlRunToKeywords(const std::string& path, const std::string& parentstr,
-  std::string& text, std::string& err);
+/// Read a run file into the settings of a run. On error return false and
+/// set err.
+bool readRunFile(const std::string& path, ModelInput& in, std::string& err);
+
+/// Folder relative paths of a run file are taken from: the folder of the
+/// file when STDSA_RUN_RELATIVE is set, else "" (the current folder)
+std::string runFolder(const std::string& runfile);
+
+/// Path p as used by a run with run folder dir ("" = current folder)
+std::string runPath(const std::string& p, const std::string& dir);
 
 /// Whether a path has the extension ext (".toml", ".grid"), any case
 bool hasExtension(const std::string& path, const std::string& ext);
-/// Whether a path is a grid file: .grid (text) or .gridb (binary)
+/// Whether a path is a map file: .grid (text) or .gridb (binary)
 bool isGridPath(const std::string& path);
 
 } // namespace stdsa

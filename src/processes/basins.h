@@ -88,7 +88,7 @@ void fillSubBasins(Grid& top,
   ColumnGrid& columns, // sediments (updated)
   const SubBasins& subbas,
   const float cellside,
-  const float timeinc,
+  const float duration,
   float *volsedin);
 /// Find volume of sub basin ibas
 /// Including volume over prior flooded basins

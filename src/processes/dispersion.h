@@ -26,12 +26,12 @@ Description
 
 namespace stdsa {
 
-/// Dispersion keywords as read (one entry per DISP_FACTOR group)
+/// Settings of the dispersion ([[dispersion]]; one entry per group)
 struct DispersionInput {
-  Vec factor; // DISP_FACTOR: diffusion coefficient
-  CurveList level_curve; // LEVEL_DISP_CURVE: factor vs depth (2-col)
-  CurveList time_curve; // TIME_DISP_CURVE: factor vs time (2-col)
-  Volume map; // DISP_MAP: factor map of each group
+  Vec factor; // factor: diffusion coefficient
+  CurveList level_curve; // level_curve: factor vs depth (2-col)
+  CurveList time_curve; // time_curve: factor vs time (2-col)
+  Volume map; // map: factor map of each group
 };
 
 /// Move sediments according to dispersion
@@ -40,7 +40,7 @@ bool disperseSediment(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const DispersionInput& in); // dispersion keywords
+  const DispersionInput& in); // dispersion settings
 
 /// Move sediments according to wave energy
 bool disperseByWaves(Grid& top, // top (updated)
@@ -48,7 +48,7 @@ bool disperseByWaves(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const float wave_sed_factor, // factor
-  const Grid& wave_erg_map); // wave energy map
+  const Grid& wave_energy_map); // wave energy map
 
 /// Process a single increment of sediment movement
 bool dispersionIncrement(Grid& topused, // top (updated)

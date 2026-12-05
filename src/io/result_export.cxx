@@ -105,12 +105,27 @@ NodeXY nodeXY(const ResultSteps& r) {
   return p;
 }
 
-/// Surfaces 0..last as eroded by the surfaces up to step last
+/// Surfaces 0..last as eroded by the surfaces up to step last, and lowered
+/// by compaction: at the end of the run by HORIZON_SHIFT; at the end of an
+/// earlier step by the part of it that came before (the lowering of
+/// surface k less that of surface last, the part after). With lateral
+/// motion the shift is that of the horizon moved to each node (either
+/// sign; earlier steps approximately)
 std::vector<Grid> erodedSurfaces(const ResultSteps& r, int last) {
   std::vector<Grid> z(last + 1);
-  z[last] = r.surface[last];
+  bool shifted = (int)r.shift.size() > last;
+  bool lateral = (int)r.dx.size() > last;
+  auto at = [&](int k) {
+    if (!shifted)
+      return r.surface[k];
+    if (lateral)
+      return Grid(r.surface[k] - (r.shift[k] - r.shift[last]));
+    return Grid(r.surface[k] -
+      arma::clamp(r.shift[k] - r.shift[last], 0.0F, 1e30F));
+  };
+  z[last] = at(last);
   for (int k = last - 1; k >= 0; k--)
-    z[k] = arma::min(r.surface[k], z[k + 1]);
+    z[k] = arma::min(at(k), z[k + 1]);
   return z;
 }
 
@@ -324,16 +339,38 @@ VtsGrid stateGrid(const ResultSteps& r, const NodeXY& xy, int last) {
       }
   }
 
+  // With lateral motion, layer L at a node holds what was written at the
+  // node it came from (its motion less that of the layer of step last)
+  bool lateral = (int)r.dx.size() > last && (int)r.dy.size() > last;
+  auto moved = [&](const Grid& g, int L) {
+    Grid out(size(g));
+    for (int iy = 0; iy < (int)g.n_cols; iy++)
+      for (int ix = 0; ix < (int)g.n_rows; ix++) {
+        double mx = (double)r.dx[L](ix, iy) - r.dx[last](ix, iy);
+        double my = (double)r.dy[L](ix, iy) - r.dy[last](ix, iy);
+        int sx = ix - (int)std::floor(mx / r.cellside + 0.5);
+        int sy = iy - (int)std::floor(my / r.cellside + 0.5);
+        sx = std::min(std::max(sx, 0), (int)g.n_rows - 1);
+        sy = std::min(std::max(sy, 0), (int)g.n_cols - 1);
+        out(ix, iy) = g(sx, sy);
+      }
+    return out;
+  };
   std::map<std::string, std::vector<float>> cellv;
   for (const auto& name : r.names) {
     std::vector<float>& v = cellv[name];
     v.reserve(ncell);
     for (int k = 0; k < ncz; k++) {
-      const auto& m = r.maps[layerOf[k]];
+      int L = layerOf[k];
+      const auto& m = r.maps[L];
       auto it = m.find(name);
+      Grid g;
+      if (it != m.end() && lateral && L > 0)
+        g = moved(it->second, L);
+      const Grid& gm = g.empty() && it != m.end() ? it->second : g;
       for (int iy = 0; iy < cy; iy++)
         for (int ix = 0; ix < cx; ix++)
-          v.push_back(it == m.end() ? kNaN : cellMean(it->second, ix, iy));
+          v.push_back(it == m.end() ? kNaN : cellMean(gm, ix, iy));
     }
   }
   for (const auto& name : r.names)
@@ -711,6 +748,18 @@ bool readResultSteps(const std::string& path, ResultSteps& res,
     }
     if (res.time.empty())
       continue; // Before the first step (N_REALIZATIONS, ...)
+    if (key == "HORIZON_SHIFT" || key == "HORIZON_DX" ||
+        key == "HORIZON_DY") {
+      std::vector<Grid>& out = key == "HORIZON_SHIFT" ? res.shift :
+        key == "HORIZON_DX" ? res.dx : res.dy;
+      Volume v;
+      if (convert(mod, v)) {
+        out.clear();
+        for (size_t k = 0; k < v.n_slices; k++)
+          out.push_back(v.slice(k));
+      }
+      continue;
+    }
     if (key == "SEALEVEL") {
       if (convert(mod, val))
         res.sealevel.back() = val;

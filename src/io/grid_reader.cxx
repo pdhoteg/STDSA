@@ -71,20 +71,6 @@ GridReader::GridReader(const std::filesystem::path path, bool &ok) {
   ok = true;
 }
 
-// Constructor from keyword text
-GridReader::GridReader(const std::filesystem::path path, const std::string& text,
-  bool &ok) {
-  path_ = path;
-  linenum_ = 0;
-  sstrm_.str(text);
-  istrm_ = &sstrm_;
-  eof_ = readLine(line_);
-  nexteof_ = true;
-  if (!eof_)
-    nexteof_ = readLine(nextline_);
-  ok = true;
-}
-
 // Destructor
 GridReader::~GridReader() {
    close();
@@ -289,11 +275,11 @@ GridReader::readRawData(GridData& mod) {
         nw = iw + 1; // Resize mod
 
         if (nzp > 0 && nzp != nz) {
-          std::cerr << "ERROR: (1) Irregular number of layers in a group" << std::endl;
+          std::cerr << "ERROR: Irregular number of layers in a group" << std::endl;
           return false;
         }
         if (nyp > 0 && nyp != ny) {
-          std::cerr << "ERROR: (1) Irregular number of rows in a layer" << std::endl;
+          std::cerr << "ERROR: Irregular number of rows in a layer" << std::endl;
           return false;
         }
 
@@ -310,7 +296,7 @@ GridReader::readRawData(GridData& mod) {
           if (iz > 0) {
             iw++;
             if (nzp > 0 && nzp != nz) {
-              std::cerr << "ERROR: (2) Irregular number of layers in a group" << std::endl;
+              std::cerr << "ERROR: Irregular number of layers in a group" << std::endl;
               return false;
             }
             nz = iz + 1; // Resize nz
@@ -318,7 +304,7 @@ GridReader::readRawData(GridData& mod) {
             iz = 0;
 
             if (nyp > 0 && nyp != ny) {
-              std::cerr << "ERROR: (2) Irregular number of rows in a layer" << std::endl;
+              std::cerr << "ERROR: Irregular number of rows in a layer" << std::endl;
               return false;
             }
             nyp = ny;
@@ -333,7 +319,7 @@ GridReader::readRawData(GridData& mod) {
           if (iy > 0) {
             iz++;
             if (nyp > 0 && nyp != ny) {
-              std::cerr << "ERROR: (3) Irregular number of rows in a layer" << std::endl;
+              std::cerr << "ERROR: Irregular number of rows in a layer" << std::endl;
               return false;
             }
             nyp = ny;
@@ -372,20 +358,20 @@ GridReader::readRawData(GridData& mod) {
     nz = iz + 1;
     nw = iw + 1; // Resize mod
     if (nzp > 0 && nzp != nz) {
-      std::cerr << "ERROR: (0) Irregular number of layers in a group" << std::endl;
+      std::cerr << "ERROR: Irregular number of layers in a group" << std::endl;
       return false;
     }
     if (nyp > 0 && nyp != ny) {
-      std::cerr << "ERROR: (0) Irregular number of rows in a layer" << std::endl;
+      std::cerr << "ERROR: Irregular number of rows in a layer" << std::endl;
       return false;
     }
   }
   if (nzp > 0 && nzp != nz) {
-    std::cerr << "ERROR: (4) Irregular number of layers in a group" << std::endl;
+    std::cerr << "ERROR: Irregular number of layers in a group" << std::endl;
     return false;
   }
   if (nyp > 0 && nyp != ny) {
-    std::cerr << "ERROR: (4) Irregular number of rows in a layer" << std::endl;
+    std::cerr << "ERROR: Irregular number of rows in a layer" << std::endl;
     return false;
   }
 
@@ -615,14 +601,19 @@ GridReader::read(const std::string& keyword, GridData&  mod, bool repetitions) {
 
 ////////////////////////////////////////////////////////////////////////////////
 
-/// Trim comment from a line
+/// Trim comment from a line: from the first '!' that is not inside a
+/// quoted string ("...") to the end of the line
 bool trimComment(std::string& line) {
-  // Trim comment, if any
-  size_t ipos = line.find('!');
-  if (ipos == std::string::npos)
-    return false; // No comment
-  line = line.substr(0, ipos);
-  return true;
+  bool inquote = false;
+  for (size_t ipos = 0; ipos < line.size(); ipos++) {
+    if (line[ipos] == '"')
+      inquote = !inquote;
+    else if (line[ipos] == '!' && !inquote) {
+      line.erase(ipos);
+      return true;
+    }
+  }
+  return false; // No comment
 }
 
 /// Trim leading white space from a line

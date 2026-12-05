@@ -66,6 +66,13 @@ struct ResultSteps {
   std::vector<double> time; // Per step
   std::vector<double> sealevel; // Per step
   std::vector<Grid> surface; // Per step, as written (not eroded); (ix, iy)
+  std::vector<Grid> shift; // Per step, lowering of the surface by later
+                           // compaction (HORIZON_SHIFT; empty: none);
+                           // with lateral motion, the surface written
+                           // less the horizon now at the node
+  std::vector<Grid> dx, dy; // Per step, lateral motion of the layer since
+                            // it was written (HORIZON_DX, HORIZON_DY, m;
+                            // empty: none)
   std::vector<std::string> names; // Maps of the steps, in first-seen order
   std::vector<std::map<std::string, Grid>> maps; // Per step
 };

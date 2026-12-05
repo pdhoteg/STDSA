@@ -984,4 +984,22 @@ bool unRotateAngleGrid(Grid& grid, float angdeg,
   return true;
 }
 
+/// One pass of a 5-point smoothing filter (edges repeat the edge value)
+Grid smooth5(const Grid& a) {
+  int nx = (int)a.n_rows;
+  int ny = (int)a.n_cols;
+  Grid b(nx, ny);
+  for (int iy = 0; iy < ny; iy++) {
+    int iys = iy > 0 ? iy - 1 : iy;
+    int iyn = iy < ny - 1 ? iy + 1 : iy;
+    for (int ix = 0; ix < nx; ix++) {
+      int ixw = ix > 0 ? ix - 1 : ix;
+      int ixe = ix < nx - 1 ? ix + 1 : ix;
+      b(ix, iy) = (a(ixw, iy) + a(ixe, iy) + a(ix, iys) + a(ix, iyn) +
+        4.0F * a(ix, iy)) / 8.0F;
+    }
+  }
+  return b;
+}
+
 } // namespace stdsa

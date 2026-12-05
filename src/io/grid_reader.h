@@ -36,10 +36,6 @@ class GridReader {
 public:
   // Constructor
   GridReader(const std::filesystem::path path, bool &ok);
-  /// Constructor reading keyword text made in memory (from a .toml file);
-  /// path is the file the text was made from (used in messages)
-  GridReader(const std::filesystem::path path, const std::string& text,
-    bool &ok);
   // Destructor
   ~GridReader();
   /// Reset to beginning of file
@@ -91,7 +87,7 @@ public:
 protected:
   std::filesystem::path path_;
   std::ifstream fstrm_; // Input file stream
-  std::istringstream sstrm_; // Or keyword text made in memory
+  std::istringstream sstrm_; // Or the text of a .gridb file
   std::istream* istrm_ = &fstrm_; // The one in use
   std::string line_; // Line of remainder thereof
   bool eof_; // Whether line_ is absent due to end of file

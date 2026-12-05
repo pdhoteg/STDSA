@@ -577,19 +577,19 @@ void fillSubBasins(Grid& z,
   ColumnGrid& columns, // sediments (updated)
   const SubBasins& subbas, // subbasins
   const float cellside,
-  const float timeinc, // Time increment
+  const float duration, // Time increment
   float* sed_inflow) {
 
   assert(cellside > 0.0F);
 
-  if (timeinc <= 0)
+  if (duration <= 0)
     return;
 
   int nsed = SedColumn::numSediments();
 
   vector<float> volsedin = SedColumn::emptyLoad();
   for (int is = 0; is < (int)SedColumn::numSediments(); is++) {
-    volsedin[is] = sed_inflow[is] * 3.1E10F * timeinc; // m^3/s to m^3
+    volsedin[is] = sed_inflow[is] * 3.1E10F * duration; // m^3/s to m^3
   }
   float volsedtotal = 0.0F; // Total sediment for thin time increment
   volsedtotal = SedColumn::sum(volsedin.data());

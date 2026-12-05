@@ -17,59 +17,44 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    One STDSA run: read the input, run the time steps,
-    write the output
+    One run
 \*---------------------------------------------------------------------------*/
 
 #include "simulation.h"
+#include "initial_state.h"
+#include "transport.h"
 #include "../core/grid_ops.h"
-#include "../io/surface_names.h"
-#include "../io/grid_writer.h"
 #include "../io/result_export.h"
-#include "../processes/channels.h"
-#include "../processes/dispersion.h"
-#include "../processes/growth.h"
-#include "../processes/tectonics.h"
-#include "../processes/waves.h"
+#include "../io/run_file.h"
+#include "../io/surface_names.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
-#include <limits>
 
 using namespace std;
 
 namespace stdsa {
 
-namespace {
-
-/// Number of non-zero factors (process groups that run)
-int countActive(const Vec& factor) {
-  return (int)count_if(factor.begin(), factor.end(),
-    [](float f) { return f != 0; });
-}
-
-} // namespace
-
-Simulation::Simulation(const string& infile)
-  : infile_(infile), input_(infile) {}
+Simulation::Simulation(const string& runfile) : runfile_(runfile) {}
 
 bool Simulation::run() {
-  if (!readInput())
+  if (!readInput() || !setup())
     return false;
-  if (!reportInput())
-    return false;
-  selectProcesses();
-  checkChannelSources();
 
   cerr << endl << "Running..." << endl;
-  for (int icycle = 0; icycle < numcycles_; icycle++) {
-    if (!step(icycle))
+  for (int istep = 0; istep < nsteps_; istep++) {
+    if (!step(istep)) {
+      ok_ = false;
       break;
+    }
   }
+  horizons_.write(out_);
   cerr << endl;
+  reportBudget();
 
   exportResult();
   postprocess();
@@ -80,452 +65,324 @@ bool Simulation::run() {
 // SET UP
 
 bool Simulation::readInput() {
-  ok_ = registerKeywords(input_, in_);
-  if (!ok_) {
-    cerr << "ERROR registering variables" << infile_ << endl;
+  string err;
+  if (!readRunFile(runfile_, in_, err)) {
+    cerr << "ERROR: " << err << endl;
     return false;
   }
-  timelast_ = -numeric_limits<float>::max();
+  cerr << "Relative paths are taken from '" << (in_.run_dir.empty() ?
+    filesystem::current_path().string() : in_.run_dir) << "'" << endl;
 
-  // Read input (also writes the initial state)
-  ok_ = readInitialState(input_, in_, columns_, cerr, numlayers_);
-  if (!ok_)
+  // Initial state (also written to the result)
+  if (!buildInitialState(in_, state_.columns, cerr, nlayers_))
     return false;
-
-  // Check horizontal dimensions
-  ok_ = in_.checkMapSizes();
-  if (!ok_)
-    return false;
-
-  timelast_ = in_.time;
-
-  // Adjust top if there were tectonics
-  if (!in_.tectonics.empty())
-    in_.top += in_.tectonics;
+  state_.time = in_.time;
+  state_.top = std::move(in_.top);
+  state_.tectonics = std::move(in_.tectonics);
+  if (!state_.tectonics.empty()) // The surface includes the tectonics
+    state_.top += state_.tectonics;
+  time_last_ = state_.time;
+  out_ = ResultFile(in_.outfile);
   return true;
 }
 
-bool Simulation::reportInput() {
+bool Simulation::setup() {
   const ModelInput& v = in_;
-  int ny = (int)v.top.n_cols;
-  int nx = (int)v.top.n_rows;
-  cerr << "Number of nodes: E_W = " << nx <<
-    ", S-N = " << ny << ", total nodes = " <<
-    ny * nx << endl;
-  cerr << "Cell side: = " << v.cellside << " m" << endl;
-  cerr << "Total grid size: = " << (nx - 1) * v.cellside <<
-    " m (W-E) x " << (ny - 1) * v.cellside << " m (S-N)" << endl;
+  int nx = (int)state_.top.n_rows;
+  int ny = (int)state_.top.n_cols;
+  nsteps_ = (int)(v.step_count + 0.5F);
 
-  // Sea level
-  cerr << "Sea-level curve entries = " << v.time_sealevel_curve.size()
-    << endl;
+  cerr << "Grid: " << nx << " x " << ny << " nodes (west-east x "
+    "south-north), cell side " << v.cellside << " m, " <<
+    (nx - 1) * v.cellside << " m x " << (ny - 1) * v.cellside << " m" <<
+    endl;
+  cerr << "Time: " << nsteps_ << " step(s) of " << v.step_duration <<
+    " ka from " << v.time << " ka to " << nsteps_ * v.step_duration + v.time
+    << " ka" << endl;
+  cerr << "Sea level: " << v.sealevel_curve.size() << " curve point(s)" <<
+    endl;
 
-  // Waves
-  cerr << "WAVE groups: " << v.wave.factor.n_rows << endl;
-  if (!v.wave.factor.empty())
-    cerr << "    Sed. factor (for all groups) = " << v.wave.sed_factor
-    << endl;
-  for (int i = 0; i < (int)v.wave.factor.n_rows; i++) {
-    cerr << "  Group " << i + 1 << endl;
-    cerr << "    Factor = " << v.wave.factor(i) <<
-      ", number of sources = " << v.wave.sources[i].n_cols << endl;
-  }
-
-  // Dispersion
-  cerr << "DISPERSION groups: " << v.disp.factor.n_rows << endl;
-  for (int i = 0; i < (int)v.disp.factor.n_rows; i++) {
-    cerr << "  Group " << i + 1 << endl;
-    cerr << "    Factor = " << v.disp.factor(i) <<
-      ", Level disp. curve entries = " << v.disp.level_curve[i].size() <<
-      endl;
-  }
-
-  // Growth
-  cerr << "GROWTH groups: " << v.growth.factor.n_rows << endl;
-  for (int i = 0; i < (int)v.growth.factor.n_rows; i++) {
-    cerr << "  Group " << i + 1 << endl;
-    int growthid = (int)(v.growth.sed_id(i) + 0.5F);
-    if (growthid < 1) {
-      cerr << "  ERROR: Sediment id for group " << i + 1 << " (" <<
-        v.growth.sed_id(i) << ") is missing or less than 1" << endl;
-      exit(-1);
-    }
-    if (v.growth.sed_id(i) > v.sed_diameters.size()) {
-      cerr << "  ERROR: Sediment id for group " << i + 1 << " (" <<
-        v.growth.sed_id(i) << ")" << endl <<
-        "         is larger than the number of sediment diameters (" <<
-        v.sed_diameters.n_rows << ")" << endl;
-      exit(-1);
-    }
-    cerr << "    Factor = " << v.growth.factor(i) <<
-      ", Sed ID = " << v.growth.sed_id(i) << endl <<
-      "    Time   growth curve entries = " << v.growth.time_curve[i].size()
-      << endl <<
-      "    Level  growth curve entries = " << v.growth.level_curve[i].size()
-      << endl <<
-      "    Energy growth curve entries = " << v.growth.erg_curve[i].size()
-      << endl;
-  }
-
-  // Channels
-  cerr << "CHANNELS groups: " << v.channel.factor.n_rows << endl;
-  for (int i = 0; i < (int)v.channel.factor.n_rows; i++) {
-    cerr << "  Group " << i + 1 << endl;
-    cerr << "    Factor = " << v.channel.factor(i) <<
-      ", rework factor = " << v.channel.rework_factor(i) <<
-      ", event period [ka] = " << v.channel.event_period(i) <<
-      ", event duration [s] = " << v.channel.event_duration(i) <<
-      ", number of sources = " << v.channel.sources[i].n_cols << endl;
-    // Check number of parameters and sediments in each source
-    for (int j = 0; j < (int)v.channel.sources[i].n_rows; j++) {
-      if (v.channel.sources[i].n_rows < 4) {
-        cerr << "  ERROR: Number of channel input parameters in group "
-          << i + 1 << ", source " << j << " (" <<
-          v.channel.sources[i].n_cols << ")" << endl <<
-          "          incorrect: line must contain: X, Y, flow, sed1,"
-          "... sedn" << endl;
-        exit(-1);
-      }
-      if (v.channel.sources[i].n_rows - 3 != v.sed_diameters.n_rows) {
-        cerr << "  ERROR: Number of channel input sediments in group "
-          << i + 1 << ", source " << j << " (" <<
-          v.channel.sources[i].n_rows - 3 << ")" << endl <<
-          "         does not equal number of "
-          "sediment diameters (" <<
-          v.sed_diameters.n_rows << ")" << endl;
-        exit(-1);
-      }
-    }
-  }
-
-  // Tectonics
-  cerr << "TECTONICS groups: " << v.tect.factor.n_rows << endl;
-  if (v.tect.factor.n_rows > 0 && v.tectonics.empty() && numlayers_ > 1) {
-    cerr << "ERROR: Attempting to run tectonics on previous stage "
-      "with no tectonics" << endl <<
-      "       Re run previous stage with TECT_FACTOR = 0" << endl <<
-      "       or add tectonics to previous stage" << endl;
-    exit(-1);
-  }
-  for (int i = 0; i < (int)v.tect.factor.n_rows; i++) {
-    cerr << "  Group " << i + 1 << endl;
-    cerr << "    Factor = " << v.tect.factor(i) << endl;
-    if (!v.tect.time_curve.empty())
-      cerr << "    Time tect curve entries = " << v.tect.time_curve[i].size()
-      << endl;
-    if (!v.tect.map.empty())
-      cerr << "    Time tect map entries = " << v.tect.map.n_slices << endl;
-  }
-
-  // Faults
-  if (!faults_.build(v.fault, v.cellside, (int)v.top.n_rows,
-    (int)v.top.n_cols, cerr))
+  if (!makeTransport(v, nx, ny, transport_, cerr))
     return false;
-  cerr << "FAULT groups: " << faults_.size() << endl;
-  faults_.print(cerr);
-  do_faults_ = faults_.active();
-  if (do_faults_ && v.tectonics.empty() && numlayers_ > 1) {
-    cerr << "ERROR: Attempting to run faults on previous stage "
-      "with no tectonics" << endl <<
-      "       Re run previous stage with TECT_FACTOR = 0" << endl <<
-      "       or add tectonics to previous stage" << endl;
-    exit(-1);
-  }
-  return true;
-}
 
-void Simulation::selectProcesses() {
-  const ModelInput& v = in_;
-  numcycles_ = (int)(v.step_count + 0.5F);
-
-  cerr << "Initial time = " << v.time << " ka" << endl;
-  cerr << "Number of steps to process = " << numcycles_ << endl;
-  cerr << "Step duration = " << v.step_duration << " ka" << endl;
-  cerr << "Total time to simulate = " << numcycles_ * v.step_duration <<
-    " ka" << endl;
-  cerr << "Ending time = " << numcycles_ * v.step_duration + v.time <<
-    " ka" << endl;
-
-  n_dispersion_ = countActive(v.disp.factor);
-  n_growth_ = countActive(v.growth.factor);
-  n_channels_ = countActive(v.channel.factor);
-  do_channel_rework_ = n_channels_ > 0 &&
-    v.channel.rework_factor.n_cols > 0 &&
-    !isAllZero(v.channel.rework_factor);
-  n_waves_ = (int)v.wave.factor.size(); // Also groups with a zero factor
-  do_cur_waves_ = n_waves_ > 0 && v.wave_cur_factor.n_cols > 0 &&
-    !isAllZero(v.wave_cur_factor);
-  n_tectonics_ = countActive(v.tect.factor);
-
-  cerr << "Will run the following modules:" << endl;
-  if (n_waves_ > 0) {
-    cerr << "  WAVES" << endl;
-    if (do_cur_waves_)
-      cerr << "    WAVE CURRENTS (not implemented yet: ignored)" << endl;
-  }
-  if (n_dispersion_ > 0)
-    cerr << "  DISPERSION" << endl;
-  if (n_channels_ > 0) {
-    cerr << "  CHANNELS" << endl;
-    if (do_channel_rework_)
-      cerr << "    CHANNEL REWORK" << endl;
-  }
-  if (n_growth_ > 0)
-    cerr << "  GROWTH" << endl;
-  if (n_tectonics_ > 0)
-    cerr << "  TECTONICS" << endl;
-  if (do_faults_)
-    cerr << "  FAULTS" << endl;
-  // Read, but not implemented yet
-  if (countActive(v.sflow_factor) > 0)
-    cerr << "WARNING: SHEET FLOW (SFLOW_*) is not implemented yet: ignored" <<
-      endl;
-  if (countActive(v.tide_factor) > 0)
-    cerr << "WARNING: TIDES (TIDE_*) are not implemented yet: ignored" << endl;
-
-  mult_.assign(v.channel.factor.size(), 1);
-  event_time_.assign(v.channel.factor.size(), 0);
-}
-
-void Simulation::checkChannelSources() const {
-  const ModelInput& v = in_;
-  int ny = (int)v.top.n_cols;
-  int nx = (int)v.top.n_rows;
-  for (int igroup = 0; igroup < (int)v.channel.factor.n_rows; igroup++) {
-    if ((v.channel.event_period[igroup] <= 0) !=
-      (v.channel.event_duration[igroup] <= 0)) {
-      cerr << "ERROR: CHANNELS group " << igroup + 1 <<
-        ":\n  CHANNEL_EVENT_PERIOD and CHANNEL_EVENT DURATION\n"
-        "  must both be given and greater than 0 (for unsteady flow),\n"
-        "  or both absent or 0 (for steady flow)" <<
-        endl;
-      exit(-1);
+  compaction_ = compactionOn(v.compaction);
+  if (compaction_) {
+    int nsed = SedColumn::numSediments();
+    const Vec& phi = v.compaction.porosity;
+    const Vec& c = v.compaction.decay;
+    if ((int)phi.n_elem != nsed || (int)c.n_elem != nsed) {
+      cerr << "ERROR: [compaction] needs one porosity and one decay length "
+        "per sediment (" << nsed << ")" << endl;
+      return false;
     }
-    for (int isrc = 0; isrc < (int)v.channel.sources[igroup].n_cols; isrc++) {
-      float xpos = v.channel.sources[igroup](0, isrc);
-      float ypos = v.channel.sources[igroup](1, isrc);
-      if (xpos < 0 || ypos < 0 ||
-        xpos / v.cellside >= nx - 1 ||
-        ypos / v.cellside >= ny - 1) {
-        cerr << "ERROR: CHANNELS group " << igroup + 1 <<
-          ":\n  Source " << isrc + 1 << ": " << xpos << ", " << ypos <<
-          "\n  is out of bounds\n" << endl;
-        exit(-1);
+    for (int is = 0; is < nsed; is++)
+      if (phi(is) < 0 || phi(is) >= 1 || c(is) <= 0) {
+        cerr << "ERROR: [compaction] of sediment " << is + 1 << ": porosity "
+          "must be 0 or more and below 1, decay length above 0" << endl;
+        return false;
       }
-    }
   }
+
+  if (!structure_.setup(v, state_, nlayers_ > 1, cerr))
+    return false;
+  horizons_.start(v.surfaces_written, compaction_, structure_.lateral(),
+    state_.top);
+
+  // Settings of the processes, in the order they run
+  for (size_t i = 0; i < transport_.size(); i++)
+    transport_[i]->describe(cerr);
+  if (compaction_) {
+    cerr << "Compaction: porosity";
+    for (float x : v.compaction.porosity)
+      cerr << " " << x;
+    cerr << ", decay length (m)";
+    for (float x : v.compaction.decay)
+      cerr << " " << x;
+    cerr << endl;
+  }
+  if (std::any_of(v.tide.factor.begin(), v.tide.factor.end(),
+      [](float f) { return f != 0; }))
+    cerr << "WARNING: [[tide]] is not implemented yet: ignored" << endl;
+
+  // Budget rows, in the order the processes run
+  vector<string> names;
+  for (const auto& p : transport_) {
+    size_t n = budget_.size();
+    transport_row_.push_back(budgetRow(p->name()));
+    if (budget_.size() > n)
+      names.push_back(p->name());
+  }
+  if (compaction_) {
+    compaction_row_ = budgetRow("compaction");
+    names.push_back("compaction");
+  }
+  for (const string& part : structure_.parts())
+    names.push_back(part);
+  structure_row_ = budgetRow("tectonics, faults");
+  lateral_row_ = budgetRow("lateral motion");
+  cerr << "Processes:";
+  for (size_t i = 0; i < names.size(); i++)
+    cerr << (i == 0 ? " " : ", ") << names[i];
+  cerr << (names.empty() ? " none" : "") << endl;
+  return true;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 // TIME STEP
 
-bool Simulation::step(int icycle) {
-  ModelInput& v = in_;
-  cerr << "  cycle = " << icycle + 1 << " of " << numcycles_ <<
-    ", time = " << v.time << " to " << v.time + v.step_duration << " ka"
-    << "\r";
+bool Simulation::step(int istep) {
+  ModelState& s = state_;
+  cerr << "  step " << istep + 1 << " of " << nsteps_ << ", time " <<
+    s.time << " to " << s.time + in_.step_duration << " ka" << "\r";
 
-  float timebeg = v.time;
-  float timeend = v.time + v.step_duration;
-  float sealev_start = interpolateValue(v.time_sealevel_curve, timebeg);
-  float sealev_end = interpolateValue(v.time_sealevel_curve, timeend);
+  StepTime t(istep, s.time, in_.step_duration, s.time + in_.step_duration);
+  float sealevel_end = interpolateValue(in_.sealevel_curve, t.end);
 
   // New top layer of the sediment columns for all processes
-  columns_.addEmptyLayer();
-
-  if (n_channels_ > 0)
-    refillReworkedChannels(timebeg, timeend, sealev_start, sealev_end);
-  if (n_waves_ > 0 && !runWaves(icycle))
-    return false;
-  if (n_dispersion_ > 0)
-    runDispersion();
-  if (n_channels_ > 0 &&
-    !runChannels(icycle, timebeg, timeend, sealev_start, sealev_end))
-    return false;
-  if (n_growth_ > 0 && !runGrowth(icycle))
-    return false;
-  if ((n_tectonics_ > 0 || !v.tect.factor.empty() || do_faults_) &&
-    !runTectonics(icycle))
-    return false;
-  return writeStep(sealev_end);
-}
-
-void Simulation::refillReworkedChannels(float timebeg, float timeend,
-  float sealev_start, float sealev_end) {
-  const ModelInput& v = in_;
-  if (channels_.started()) {
-    stdsa::refillChannels(in_.top, columns_, v.cellside, timebeg, timeend,
-      sealev_start, sealev_end, v.channel, mult_, channels_);
-  }
-  else // First time
-    channels_.start(v.channel.factor.size());
-}
-
-bool Simulation::runWaves(int icycle) {
-  ModelInput& v = in_;
-  int nx = v.top.n_rows;
-  int ny = v.top.n_cols;
-  // Allocate the maps (written as initial state) or reset them to 0
-  if (wave_erg_map_.empty()) {
-    wave_erg_map_.zeros(nx, ny);
-    if (v.wave_erg_map_read.empty()) // No map from a previous stage
-      ok_ = write(v.outfile, "WAVE_ERG_MAP", wave_erg_map_);
-  }
-  else {
-    wave_erg_map_.fill(0.0F);
-  }
-  if (wave_ergvx_map_.empty() || wave_ergvy_map_.empty()) {
-    wave_ergvx_map_.zeros(nx, ny);
-    wave_ergvy_map_.zeros(nx, ny);
-    if (v.wave_ergvx_map_read.empty())
-      ok_ = write(v.outfile, "WAVE_ERGVX_MAP", wave_ergvx_map_);
-    if (v.wave_ergvy_map_read.empty())
-      ok_ = write(v.outfile, "WAVE_ERGVY_MAP", wave_ergvy_map_);
-  }
-  else {
-    wave_ergvx_map_.fill(0.0F);
-    wave_ergvy_map_.fill(0.0F);
-  }
-  ok_ = simulateWaves(v.top, columns_, v.cellside,
-    v.time, v.time + v.step_duration, v.time_sealevel_curve,
-    v.wave, wave_erg_map_, wave_ergvx_map_, wave_ergvy_map_);
-  if (!ok_) {
-    cerr << endl << "WAVE failed in cycle " << icycle + 1 << endl;
-    return false;
-  }
-  // Move sediments due to waves
-  Grid wave_disp_map = wave_erg_map_ * 0.01F;
-  ok_ = disperseByWaves(v.top, columns_, v.cellside,
-    v.time, v.time + v.step_duration, v.wave.sed_factor, wave_disp_map);
-  if (!ok_) {
-    cerr << endl << "WAVE DISPERSION failed in cycle " << icycle + 1
-      << endl;
-    return false;
-  }
-  return true;
-}
-
-void Simulation::runDispersion() {
-  ModelInput& v = in_;
-  // A failure here does not stop the run
-  ok_ = disperseSediment(v.top, columns_, v.cellside,
-    v.time, v.time + v.step_duration, v.time_sealevel_curve,
-    v.disp);
-}
-
-bool Simulation::runChannels(int icycle, float timebeg, float timeend,
-  float sealev_start, float sealev_end) {
-  ModelInput& v = in_;
-  // Number of events in this step of the unsteady groups
-  for (int igroup = 0; igroup < (int)v.channel.factor.size(); igroup++) {
-    if (v.channel.event_period[igroup] <= 0 ||
-      v.channel.event_duration[igroup] <= 0)
-      continue;
-    int num0 = (int)(event_time_[igroup] / v.channel.event_period[igroup]);
-    event_time_[igroup] += v.step_duration;
-    int num1 = (int)(event_time_[igroup] / v.channel.event_period[igroup]);
-    mult_[igroup] = num1 - num0;
-  }
-  ok_ = simulateChannels(v.top, columns_, v.cellside,
-    v.time, v.time + v.step_duration, v.time_sealevel_curve,
-    v.channel, mult_, channels_);
-  if (!ok_) {
-    cerr << endl << "CHANNELS failed in cycle " << icycle + 1 << endl;
-    return false;
-  }
-  // Rework channels (load held until the next step)
-  reworkChannels(v.top, columns_, v.cellside, timebeg, timeend,
-    sealev_start, sealev_end, v.channel, mult_, channels_);
-  return true;
-}
-
-bool Simulation::runGrowth(int icycle) {
-  ModelInput& v = in_;
-  ok_ = growSediment(v.top, columns_,
-    v.time, v.time + v.step_duration, v.time_sealevel_curve,
-    v.growth, wave_erg_map_, clarity_map_);
-  if (!ok_) {
-    cerr << endl << "GROWTH failed in cycle " << icycle + 1 << endl;
-    return false;
-  }
-  return true;
-}
-
-bool Simulation::runTectonics(int icycle) {
-  ModelInput& v = in_;
-  if (v.tectonics.empty()) {
-    v.tectonics.zeros(v.top.n_rows, v.top.n_cols);
-    ok_ = write(v.outfile, "TECTONICS", v.tectonics); // Initial tectonics
-    if (do_faults_) // Initial fault throw (zero): every layer has it
-      ok_ = write(v.outfile, "FAULT_THROW", v.tectonics);
-  }
-  // Remove the old tectonics from top; the new one is added after writing
-  v.top -= v.tectonics;
-  ok_ = updateTectonics(v.tectonics, v.time, v.time + v.step_duration,
-    v.tect);
-  if (!ok_) {
-    cerr << endl << "TECTONICS failed in cycle " << icycle + 1 << endl;
-    return false;
-  }
-  if (do_faults_) { // Faults are added to tectonics
-    ok_ = faults_.addDisplacement(v.tectonics, v.time,
-      v.time + v.step_duration, fault_throw_);
-    if (!ok_) {
-      cerr << endl << "FAULTS failed in cycle " << icycle + 1 << endl;
+  s.columns.addEmptyLayer();
+  top_before_ = s.top;
+  horizons_.beginStep(s.top);
+  structure_.beginStep();
+  bool tect = structure_.on();
+  if (!structure_.split()) {
+    if (!transport(t))
       return false;
+  }
+  else {
+    // Sub-steps: the structure before (or after) the transport of each
+    int n = structure_.substeps();
+    for (int k = 0; k < n; k++) {
+      float tb = t.begin + t.duration * (float)k / (float)n;
+      float te = k == n - 1 ? t.begin + t.duration :
+        t.begin + t.duration * (float)(k + 1) / (float)n;
+      StepTime sub(istep, tb, te - tb, te);
+      if (structure_.first() && tect && !moveStructure(sub))
+        return false;
+      if (!transport(sub))
+        return false;
+      if (!structure_.first() && tect && !moveStructure(sub))
+        return false;
     }
   }
+  if (compaction_) {
+    horizons_.compact(s.top, s.columns, in_.compaction, s.tectonics);
+    if (!afterProcess(compaction_row_, istep))
+      return false;
+  }
+  if (!structure_.split() && tect) {
+    // The tectonics is cumulative: its budget is the change of the uplift
+    Grid before = s.tectonics;
+    if (!structure_.run(t, s, out_, cerr,
+        [this](const vector<int>& src, const Grid& told) {
+          moveColumns(src, told); }))
+      return false;
+    Grid dz = before.empty() ? s.tectonics : Grid(s.tectonics - before);
+    if (!afterProcess(structure_row_, istep, &dz))
+      return false;
+  }
+  return writeStep(sealevel_end);
+}
+
+bool Simulation::transport(const StepTime& t) {
+  for (auto& p : transport_)
+    p->prepare(t, state_);
+  for (size_t i = 0; i < transport_.size(); i++) {
+    if (!transport_[i]->run(t, state_, out_, cerr))
+      return false;
+    if (!afterProcess(transport_row_[i], t.step))
+      return false;
+  }
   return true;
 }
 
-bool Simulation::writeStep(float sealev_end) {
-  ModelInput& v = in_;
-  string blank("");
-  ok_ = write(v.outfile, blank, blank); // Blank line: new layer
-  if (!ok_) {
-    cerr << endl << "ERROR: Unable to write output file: "
-      << v.outfile << endl <<
-      "       Either the output directory does not exist\n"
-      "       or it has insufficient writing permissions" << endl;
+bool Simulation::moveStructure(const StepTime& t) {
+  // The tectonics is cumulative: its budget is the change of the uplift
+  ModelState& s = state_;
+  Grid before = s.tectonics;
+  if (!structure_.run(t, s, out_, cerr, // Removes the old tectonics
+      [this](const vector<int>& src, const Grid& told) {
+        moveColumns(src, told); }))
+    return false;
+  s.top += s.tectonics;
+  Grid dz = before.empty() ? s.tectonics : Grid(s.tectonics - before);
+  horizons_.raise(dz);
+  return afterProcess(structure_row_, t.step, &dz);
+}
+
+size_t Simulation::budgetRow(const string& name) {
+  for (size_t i = 0; i < budget_.size(); i++)
+    if (budget_[i].name == name)
+      return i;
+  budget_.push_back(Budget{name});
+  return budget_.size() - 1;
+}
+
+bool Simulation::afterProcess(size_t irow, int istep, const Grid* dz) {
+  const Grid& top = state_.top;
+  Budget& b = budget_[irow];
+  int iy = 0, ix = 0;
+  if (hasInf(top, iy, ix) || (dz != nullptr && hasInf(*dz, iy, ix))) {
+    cerr << endl << "ERROR: " << b.name << " made the surface NaN or "
+      "infinite in step " << istep + 1 << " at node (ix, iy) = (" << ix <<
+      ", " << iy << ")" << endl;
+    return false;
+  }
+  double cellarea = (double)in_.cellside * in_.cellside;
+  for (size_t i = 0; i < top.n_elem; i++) {
+    double d = dz != nullptr ? (double)(*dz)[i] :
+      (double)top[i] - top_before_[i];
+    if (d > 0)
+      b.raised += d * cellarea;
+    else
+      b.lowered -= d * cellarea;
+  }
+  b.used = true;
+  top_before_ = top;
+  horizons_.afterProcess(top);
+  return true;
+}
+
+void Simulation::moveColumns(const vector<int>& src, const Grid& told) {
+  ModelState& s = state_;
+  Budget& b = budget_[lateral_row_];
+  b.used = true;
+  if (src.empty())
+    return;
+  s.columns.gather(src);
+  // A moved column keeps its elevation: in the frame without the old
+  // tectonics, it changes by the difference of that tectonics
+  double cs = in_.cellside;
+  double area = cs * cs;
+  Grid oldtop = s.top;
+  moveWithColumns(s.top, src, told, true);
+  for (size_t i = 0; i < s.top.n_elem; i++) {
+    double d = (double)s.top[i] - oldtop[i];
+    if (d > 0)
+      b.raised += d * area;
+    else
+      b.lowered -= d * area;
+  }
+  horizons_.move(src, told, cs, (int)s.top.n_rows);
+}
+
+bool Simulation::writeStep(float sealevel_end) {
+  ModelState& s = state_;
+  if (!out_.newLayer()) {
+    cerr << endl << "ERROR: cannot write the result file '" << out_.path() <<
+      "': does its folder exist, and may it be written?" << endl;
     return false;
   }
 
-  v.time += v.step_duration; // End time of this step
-  if (v.time <= timelast_) {
-    cerr << endl << "WARNING: Reversed time step: " << timelast_ <<
-      " to " << v.time << endl;
-  }
-  ok_ = write(v.outfile, "TIME", v.time);
-  timelast_ = v.time;
-  ok_ = write(v.outfile, "SEALEVEL", sealev_end);
-  ok_ = write(v.outfile, surfaceName(v.time), v.top);
-  // Add the new tectonics to top (same condition as its removal)
-  if (n_tectonics_ > 0 || !v.tect.factor.empty() || do_faults_)
-    v.top += v.tectonics;
-  ok_ = write(v.outfile, "SED", columns_);
+  s.time += in_.step_duration; // End of this step
+  if (s.time <= time_last_)
+    cerr << endl << "WARNING: time goes back: " << time_last_ << " to " <<
+      s.time << " ka" << endl;
+  out_.put("TIME", s.time);
+  time_last_ = s.time;
+  out_.put("SEALEVEL", sealevel_end);
 
-  if (!wave_erg_map_.empty())
-    ok_ = write(v.outfile, "WAVE_ERG_MAP", wave_erg_map_);
-  if (!wave_ergvx_map_.empty())
-    ok_ = write(v.outfile, "WAVE_ERGVX_MAP", wave_ergvx_map_);
-  if (!wave_ergvy_map_.empty())
-    ok_ = write(v.outfile, "WAVE_ERGVY_MAP", wave_ergvy_map_);
-  if (!v.tectonics.empty())
-    ok_ = write(v.outfile, "TECTONICS", v.tectonics);
-  if (do_faults_)
-    ok_ = write(v.outfile, "FAULT_THROW", fault_throw_);
+  // Surfaces are written without the tectonics (removed from the surface
+  // before the last tectonics update, or else here)
+  bool tect = structure_.on();
+  bool split = structure_.split() && tect;
+  Grid written;
+  if (split)
+    written = s.top - s.tectonics;
+  const Grid& surface = split ? written : s.top;
+  out_.put(surfaceName(s.time), surface);
+  horizons_.add(surface);
+  // Add the new tectonics (same condition as its removal)
+  if (!structure_.split() && tect)
+    s.top += s.tectonics;
+  out_.put("SED", s.columns);
+
+  const pair<const char*, const Grid*> maps[] = {
+    {"WAVE_ERG_MAP", &s.wave_energy}, {"WAVE_ERGVX_MAP", &s.wave_energy_x},
+    {"WAVE_ERGVY_MAP", &s.wave_energy_y}, {"WAVE_CUR_VX_MAP", &s.current_x},
+    {"WAVE_CUR_VY_MAP", &s.current_y}, {"TURBIDITY_MAP", &s.turbidity},
+    {"SFLOW_DISCHARGE_MAP", &s.sheet_discharge},
+    {"SFLOW_DEPTH_MAP", &s.sheet_depth}, {"TECTONICS", &s.tectonics}};
+  for (const auto& m : maps)
+    if (!m.second->empty())
+      out_.put(m.first, *m.second);
+  structure_.writeMaps(out_);
   return true;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// EXPORT
+// AFTER THE TIME STEPS
 
-void Simulation::exportResult() {
+void Simulation::reportBudget() const {
+  bool any = std::any_of(budget_.begin(), budget_.end(),
+    [](const Budget& b) { return b.used; });
+  if (!any)
+    return;
+  ios state(nullptr);
+  state.copyfmt(cerr);
+  cerr << "Surface budget of the run (km3; volume by which each process "
+    "raised and lowered the surface):" << endl;
+  cerr << "  " << left << setw(20) << "process" << right << setw(12) <<
+    "raised" << setw(12) << "lowered" << setw(12) << "net" << endl;
+  cerr << fixed << setprecision(4);
+  for (const Budget& b : budget_) {
+    if (!b.used)
+      continue;
+    double up = b.raised * 1e-9, down = b.lowered * 1e-9;
+    cerr << "  " << left << setw(20) << b.name << right << setw(12) << up <<
+      setw(12) << down << setw(12) << up - down << endl;
+  }
+  for (size_t i = 0; i < transport_.size(); i++)
+    if (budget_[transport_row_[i]].used)
+      transport_[i]->reportTotals(cerr);
+  cerr.copyfmt(state);
+}
+
+void Simulation::exportResult() const {
   if (in_.exports.empty())
     return;
   if (in_.outfile.empty()) {
-    cerr << "WARNING: EXPORT needs an output file (the result was written "
-      "to the screen); nothing exported" << endl;
+    cerr << "WARNING: [export] needs a result file (the result went to the "
+      "standard output); nothing exported" << endl;
     return;
   }
   int every = std::max(1, (int)std::lround(in_.export_every));
@@ -535,8 +392,7 @@ void Simulation::exportResult() {
     cerr << "WARNING: export failed: " << err << endl;
     return;
   }
-  for (string path : in_.exports) {
-    GridInput::relPath(path, input_.parentString());
+  for (const string& path : in_.exports) {
     if (stdsa::exportResult(res, path, every, err))
       cerr << "Exported '" << path << "'" << endl;
     else
@@ -544,27 +400,21 @@ void Simulation::exportResult() {
   }
 }
 
-////////////////////////////////////////////////////////////////////////////////
-// POSTPROCESSING
-
-void Simulation::postprocess() {
+void Simulation::postprocess() const {
   if (in_.postprocess.empty())
     return;
-  filesystem::path curpath = filesystem::current_path();
-  const string& parentstring = input_.parentString();
-  if (!parentstring.empty())
-    filesystem::current_path(filesystem::path(parentstring));
-  cerr << endl << endl <<
-    "Postprocessing command '" << in_.postprocess << "'" << endl;
-  cerr << "  will be run in directory '" <<
-    filesystem::current_path().string() << "'" << endl;
-  int iret = system(in_.postprocess.c_str());
-  if (iret == 0)
+  filesystem::path cwd = filesystem::current_path();
+  if (!in_.run_dir.empty())
+    filesystem::current_path(filesystem::path(in_.run_dir));
+  cerr << endl << endl << "Postprocessing command '" << in_.postprocess <<
+    "' in folder '" << filesystem::current_path().string() << "'" << endl;
+  int code = system(in_.postprocess.c_str());
+  if (code == 0)
     cerr << "Postprocessing command completed" << endl;
   else
-    cerr << "Postprocessing command failed with code " << iret << endl;
-  if (!parentstring.empty())
-    filesystem::current_path(curpath); // Back to the previous folder
+    cerr << "Postprocessing command failed with code " << code << endl;
+  if (!in_.run_dir.empty())
+    filesystem::current_path(cwd); // Back to the folder before
 }
 
 } // namespace stdsa

@@ -485,7 +485,7 @@ bool isOnEdge(const Point& dot, int& iwhich, bool& iscorner) {
 }
 
 /// Whether a node is on boundary
-bool isOnBoundary(const Node& node, const int ny, const int nx) {
+bool isOnBoundary(const Node& node, const int nx, const int ny) {
   return (node.y == 0 || node.y == ny - 1 ||
     node.x == 0 || node.x == nx - 1);
 }

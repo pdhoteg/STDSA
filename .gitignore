@@ -4,3 +4,5 @@ my_runs/
 __pycache__/
 *.pyc
 examples/*/output/run.log
+examples/*/output/wheeler*
+examples/*/output/sedfault*

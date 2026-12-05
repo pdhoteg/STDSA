@@ -1,7 +1,7 @@
 # Depositional-system examples
 
-Twenty-one runs, each a classic depositional setting, from alluvial fans to atolls,
-rift lakes and sea-level cycles. Each one names its nearest real-world analog and
+Thirty-five runs, each a classic depositional setting, from alluvial fans to atolls,
+rift lakes, sinking margins and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
 
@@ -10,7 +10,7 @@ All examples use the same grid and time span:
 | | |
 |---|---|
 | Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north) |
-| Time | 50 steps of 2 ka (100 ka) |
+| Time | 50 steps of 2 ka (100 ka); example 27: 40 steps of 5 ka (200 ka); examples 34–35: 50 steps of 10 ka (500 ka) |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place |
 
@@ -39,13 +39,27 @@ All examples use the same grid and time span:
 | [19_drowning_shoreline](19_drowning_shoreline/NOTE.md) | **Drowning shoreline**: transgression | Dispersion · Channels · Waves · Sea-level curve | Holocene transgression of the US mid-Atlantic shelf |
 | [20_cyclothem_stack](20_cyclothem_stack/NOTE.md) | **Cyclothem stack**: highstand and lowstand cycles | Dispersion · Channels · Waves · Sea-level curve | Late Pleistocene shelf-margin deltas of the Gulf of Mexico (Lagniappe delta) |
 | [21_incised_valley_fill](21_incised_valley_fill/NOTE.md) | **Incised valley fill**: cut at lowstand, filled at rise | Dispersion · Channels · Sea-level curve | Gironde estuary incised valley, France |
+| [22_longshore_spit](22_longshore_spit/NOTE.md) | **Longshore spit**: drift-built spit at a coastal corner | Dispersion · Channels · Waves · Wave currents | Sandy Hook spit, New Jersey |
+| [23_sheetflood_fan_delta](23_sheetflood_fan_delta/NOTE.md) | **Sheetflood fan delta**: unconfined floods building a fan into the sea | Dispersion · Sheet flow | Dahab and Nuweiba fan deltas, Gulf of Aqaba |
+| [24_reef_gap_fans](24_reef_gap_fans/NOTE.md) | **Reef gap fans**: fringing reef cut by fan deltas | Dispersion · Sheet flow · Growth (water clarity) | Fringing reefs of the Gulf of Aqaba between Eilat and Nuweiba, with gaps at the wadi fan deltas |
+| [25_compacting_mud_delta](25_compacting_mud_delta/NOTE.md) | **Compacting mud delta**: a muddy delta sinking under its own weight | Dispersion · Channels · Tectonics · Compaction | Mississippi River delta plain, Louisiana |
+| [26_relay_ramp_rift](26_relay_ramp_rift/NOTE.md) | **Relay ramp rift**: two overlapping normal faults that link | Dispersion · Channels · Faults (linkage, structure first, sub-steps) | relay ramps of the Gulf of Suez and Gulf of Corinth rifts |
+| [27_flexural_sag_delta](27_flexural_sag_delta/NOTE.md) | **Flexural sag delta**: a shelf-edge delta loading a cooling rift margin | Dispersion · Channels · Flexure · Thermal subsidence | post-rift deltas of the Nile and Niger margins |
+| [28_offset_fan_belt](28_offset_fan_belt/NOTE.md) | **Offset fan belt**: river fans carried along a strike-slip fault | Dispersion · Channels · Faults (lateral motion) | offset fans of the Dead Sea Transform and the San Andreas fault |
+| [29_listric_rollover_delta](29_listric_rollover_delta/NOTE.md) | **Listric rollover delta**: growth fault with inclined shear | Dispersion · Channels · Faults (inclined-shear profile) | growth faults of the Niger Delta and the Texas Gulf Coast |
+| [30_blind_thrust_fold](30_blind_thrust_fold/NOTE.md) | **Blind thrust fold**: fault-propagation fold with growth strata | Dispersion · Channels · Faults (trishear profile, tip propagation) | Wheeler Ridge, California; Sant Llorenc de Morunys, south Pyrenees |
+| [31_footwall_uplift_gulf](31_footwall_uplift_gulf/NOTE.md) | **Footwall uplift gulf**: elastic dislocation on a rift margin | Dispersion · Channels · Faults (elastic profile) | southern margin of the Gulf of Corinth |
+| [32_fault_bend_piggyback](32_fault_bend_piggyback/NOTE.md) | **Fault-bend piggy-back basin**: a thrust sheet over a ramp | Dispersion · Channels · Faults (fault-bend profile, lateral motion) | Ager and Tremp basins on the Montsec sheet, south Pyrenees; Pine Mountain thrust sheet, Appalachians |
+| [33_detachment_fold_growth](33_detachment_fold_growth/NOTE.md) | **Detachment fold growth strata**: a fold rising in a delta front | Dispersion · Channels · Faults (detachment-fold profile) | Niger Delta toe; Zagros (Dezful embayment) |
+| [34_thrust_range_foreland](34_thrust_range_foreland/NOTE.md) | **Thrust range and foreland**: a rising range cut by rivers | Dispersion · Stream power · Faults (fault-bend profile) | Siwalik front of the Himalaya; foothills of western Taiwan |
+| [35_thrust_load_foredeep](35_thrust_load_foredeep/NOTE.md) | **Thrust-load foredeep**: a flexural foreland basin | Dispersion · Stream power · Faults (fault-bend profile) · Flexure (thrust load) | Ebro basin, Swiss Molasse, Ganges foredeep (at a small scale) |
 
 Each folder holds:
 
 | File | Content |
 |---|---|
 | `run.toml` | The run file |
-| `maps/*.grid` | Bathymetry and any growth, tectonics or subsidence maps |
+| `maps/*.grid` | Bathymetry and any growth, tectonics, subsidence or stretching-factor maps |
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
 | `output/` | The result (`result.gridb`) and its summary figure (`summary.png`) |
@@ -69,8 +83,8 @@ python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 ```
 
 Each run takes from under a second to about 20 s; the whole set takes well under a
-minute on eight cores. Each result (`output/result.gridb`) is 13–29 MB, about 390 MB
-for all 21. The stored results let you check a build: `ctest` runs every example and
+minute on eight cores. Each result (`output/result.gridb`) is 13–29 MB, about 690 MB
+for all 35. The stored results let you check a build: `ctest` runs every example and
 compares its result byte for byte with the stored one (see the main README).
 
 ## Checking the results
@@ -82,7 +96,11 @@ python examples/check_examples.py 10_lagoon_ring
 ```
 
 prints measures to compare with the analog: deposit volume and area, maximum thickness,
-net erosion, composition, shoreline advance or retreat, and slope on the deposit. It also
+net erosion, composition, shoreline advance or retreat, slope on the deposit, and (with
+compaction) how far the horizons sank, (with faults) the fault subsidence
+rate and area in the first and last step, (with lateral motion of faults)
+how far the base and a mid-run layer moved, and (with flexure or thermal
+subsidence) the final deflection and thermal subsidence. It also
 writes `output/summary.png` with:
 
 - the initial and final surface with the shoreline
@@ -92,6 +110,41 @@ writes `output/summary.png` with:
 
 Without names it checks every example that has a result.
 
+## Stratigraphic analysis
+
+Two scripts interpret a result (one example folder or a `.gridb` file):
+
+```bash
+python examples/wheeler.py 20_cyclothem_stack
+python examples/sedfault.py 26_relay_ramp_rift
+```
+
+`wheeler.py` takes a section (default: west to east through the middle of the grid;
+`--section x0 y0 x1 y1` in m) and classes every cell of it in every step as hiatus,
+preserved deposit, deposit removed later or erosion. From the shoreline move and the
+relative sea-level change at the shoreline it gives the systems tract of each step: FSST
+(relative sea level falling), TST (rising, shoreline moving landward), LST or HST
+(rising, shoreline moving basinward, after a fall or after a transgression), and the key
+surfaces where the tract changes (BSFR, SB, MRS, MFS). It writes `output/wheeler.png`
+(section coloured by tract, Wheeler diagram with the shoreline, sea level),
+`output/wheeler_tracts.csv` (one row per step) and `output/wheeler_cells.csv` (one row
+per step and section point). `--min-thickness t` sets the hiatus threshold (default
+0.01 m), `--smooth n` smooths the shoreline over n steps.
+
+`sedfault.py` reads the fault traces from the example's `run.toml` (or `--traces` with a
+run file or a text file of x y rows, one block of rows per fault) and measures, every
+cell along each trace and two cells to each side (`--offset d` m), the throw (up side
+less down side, from `FAULT_THROW`, or `TECTONICS` with `--tectonics`), the throw rate
+and the thickness of each layer on the down and up sides with the expansion index. It
+writes `output/sedfault.png`, `output/sedfault_profiles.csv` (each step and trace point)
+and `output/sedfault_summary.csv` (each fault and step). On `26_relay_ramp_rift` it
+shows both faults growing to about 100 m of throw, the jump in throw rate when they link
+at 40 ka, and the growth strata on their hanging walls.
+
+`--out prefix` writes the files elsewhere. The analysis itself is in
+`strat_analysis.py`, which needs only NumPy (and Matplotlib for the figures).
+These outputs are not stored with the examples.
+
 ## Rebuilding the inputs
 
 The inputs are made by `make_examples.py`. Edit the example there and rebuild:
@@ -100,7 +153,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 21.
+Without names it rebuilds all 35.
 
 ## Modelling notes
 
@@ -113,3 +166,19 @@ Without names it rebuilds all 21.
 - Tectonic movement is stored as cumulative uplift (`TECTONICS`), separate from the
   surfaces. A surface's present-day position is the stored surface plus the final
   uplift; `check_examples.py` does this for the sections and maps.
+- Thermal subsidence is slow (a few centimetres per thousand years at most), so
+  `27_flexural_sag_delta` runs for 200 ka in 5 ka steps to show it; its plate is thin
+  (Te 1 km, flexural parameter about 5 km) so that the flexure is seen within the
+  16 km grid. A stiffer plate spreads the load far beyond it.
+- Lateral motion of faults moves whole cells: `28_offset_fan_belt` slips 20 m/ka
+  (2 km in 100 ka) so that the offset spans many 100 m cells. The scripts take the
+  composition of each layer from where it was written (`HORIZON_DX`, `HORIZON_DY`).
+- Fault profiles (29–35) shape the ground motion across a fault; the layers of a
+  column still move together (no folding of buried beds within a column), so a fold
+  shows in the growth strata deposited over it, not in the older layers.
+- Stream power (34–35) cuts valleys only where dispersion on land is weak, so these
+  examples give dispersion a small multiplier above sea level; they run 500 ka in
+  10 ka steps so that the rivers have time to cut back into the rising range.
+- The thrust load of `35_thrust_load_foredeep` bends a thin plate (Te 500 m,
+  flexural parameter about 3 km) so that the foredeep fits in the grid; the load
+  stops at the grid edges, so the plate bends less toward its north and south ends.

@@ -31,15 +31,15 @@ namespace stdsa {
 /// Near-path nodes of the channels of one group (per source and channel)
 using GroupPaths = std::vector<std::vector<std::vector<NodeDist>>>;
 
-/// Channel keywords as read (one entry per CHANNEL_FACTOR group)
+/// Settings of the channels ([[channel]]; one entry per group)
 struct ChannelInput {
-  Vec factor; // CHANNEL_FACTOR: intensity of the channel process
-  Vec rework_factor; // CHANNEL_REWORK_FACTOR: rework intensity
-  Vec event_period; // CHANNEL_EVENT_PERIOD: ka between events (0: steady)
-  Vec event_duration; // CHANNEL_EVENT_DURATION: s per event (0: steady)
-  TableList sources; // CHANNEL_SOURCES: 3 + nsed rows (x, y, water,
+  Vec factor; // factor: intensity of the channel process
+  Vec rework_factor; // rework_factor: rework intensity
+  Vec event_period; // event_period: ka between events (0: steady)
+  Vec event_duration; // event_duration: s per event (0: steady)
+  TableList sources; // sources: 3 + nsed rows (x, y, water,
                      // sed1..) per source
-  CurveList time_curve; // TIME_CHANNEL_CURVE: factor vs time
+  CurveList time_curve; // time_curve: factor vs time
 };
 
 /// State of the channel process kept from step to step in one run
@@ -56,13 +56,13 @@ struct ChannelState {
   }
 };
 
-/// Channel-based flow and sedimentation (better than grid-based)
+/// Flow, erosion and deposition along the channel paths of all groups
 bool simulateChannels(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const ChannelInput& in, // channel keywords
+  const ChannelInput& in, // channel settings
   const std::vector<int>& mult, // events in this step of each group
   ChannelState& state); // paths (overwritten), load held, shift calls (updated)
 
@@ -70,8 +70,8 @@ bool simulateChannels(Grid& top, // top (updated)
 bool channelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
-  float sealev_start, float sealev_end, // sea level at start and end
+  float dt, // duration in ka
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_factor, // factor
   float channel_event_period,
   float channel_event_duration,
@@ -85,17 +85,17 @@ void reworkChannels(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
-  float sealev_start, float sealev_end, // sea level at start and end
-  const ChannelInput& in, // channel keywords
+  float sealevel_start, float sealevel_end, // sea level at start and end
+  const ChannelInput& in, // channel settings
   const std::vector<int>& mult, // events in this step of each group
   ChannelState& state); // paths; load held after erosion
 /// Erode channel group and hold load
 void reworkChannelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
+  float dt, // duration in ka
   float time_factor, // factor due to time curve
-  float sealev_start, float sealev_end, // sea level at start and end
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_factor, // dimensionless intensity of channel process
   float channel_rework_factor, // rework intensity
   float channel_event_period,
@@ -109,17 +109,17 @@ void refillChannels(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
-  float sealev_start, float sealev_end, // sea level at start and end
-  const ChannelInput& in, // channel keywords
+  float sealevel_start, float sealevel_end, // sea level at start and end
+  const ChannelInput& in, // channel settings
   const std::vector<int>& mult, // events in this step of each group
   ChannelState& state); // paths; IO: load held (deposited)
 /// Deposit channel group from load
 void refillChannelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
+  float dt, // duration in ka
   float time_factor, // factor due to time curve
-  float sealev_start, float sealev_end, // sea level at start and end
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_rework_factor, // rework intensity
   float channel_event_period,
   float channel_event_duration,
@@ -142,7 +142,7 @@ void advanceChannel(Grid& top, // top (updated)
   //float manning, // manning's roughness coefficient
   float cellside,
   float channel_factor, // dimensionless factor
-  float timeinc, // time increment [ka]
+  float dt, // time increment [ka]
   float flowin, // flow input [m3/s]
   float* sed_inflow, // sed input [m3/s], nsed_ elements
   bool issrcabovesl, // Whether source is above SL

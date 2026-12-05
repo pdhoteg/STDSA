@@ -85,7 +85,7 @@ void shiftPath(std::vector<Point>& path,
   int& numcalls, // calls so far in this run (updated)
   const Grid& top, // Surface
   const float deltxy, // Cell side
-  const float sealev, // Sea level
+  const float sea_level, // Sea level
   const float dfact, const float afact, const float sfact,
   bool keeplast = false);
 /// Avulse when channels get closer than width. Return number avulsed.

@@ -14,21 +14,52 @@ tests/check_example.cmake   runs one example and compares its result
 examples/                   the example runs (run files, maps, curves,
                             results) and their scripts
 src/
-  app/main.cxx              STDSA program: one Simulation per input file
+  app/main.cxx              STDSA program: one Simulation per run file
   model/
-    simulation.h/.cxx       Simulation: input, time loop, output, postprocessing
-    model_input.h/.cxx      ModelInput (all keywords), registerKeywords(),
-                            readInitialState(), writeOutputHeader/InputLayer()
+    model_input.h           ModelInput: the settings of a run, one struct
+                            per process, and the initial state
+    initial_state.h/.cxx    buildInitialState(): sediment columns from the
+                            bathymetry or from a continue_from result;
+                            the start of the result file
+    process.h               ModelState, StepTime, ResultFile and the
+                            Process interface
+    transport.h/.cxx        the transport processes (Process classes) and
+                            makeTransport(), which checks their settings
+                            and lists those a run uses, in order
+    structure.h/.cxx        Structure: tectonics, faults, thermal
+                            subsidence and flexure
+    horizons.h/.cxx         Horizons: the written surfaces, followed under
+                            compaction and lateral fault motion
+    simulation.h/.cxx       Simulation: set-up, time loop, surface budget,
+                            export, postprocessing
   processes/
     waves.h/.cxx            wave energy (rays, refraction, dissipation), vectors
+    wave_currents.h/.cxx    wave-induced longshore currents and the sediment
+                            they carry
     dispersion.h/.cxx       slope and wave dispersion (diffusion) of sediment
     channels.h/.cxx         channel flow, erosion, deposition, rework;
                             ChannelState (paths and load kept between steps)
     channel_paths.h/.cxx    channel path geometry (down-slope paths, shifts)
+    sheet_flow.h/.cxx       sheet flow: routing of water from source maps,
+                            erosion, deposition and the plume at the sea
+                            (moveByOverlandFlow, shared with stream power)
+    stream_power.h/.cxx     stream-power erosion of the land by runoff
+                            (StreamPowerInput, erodeByStreamPower)
     basins.h/.cxx           sub-basins (filling of closed depressions)
-    growth.h/.cxx           in-situ growth (carbonates, aggradation)
+    growth.h/.cxx           in-situ growth (carbonates, aggradation),
+                            turbidity for growth by water clarity
+    compaction.h/.cxx       compaction of the columns by burial (Athy's
+                            law), lowering of the earlier surfaces
     tectonics.h/.cxx        vertical tectonics
-    faults.h/.cxx           kinematic faults (FaultInput, FaultSet)
+    faults.h/.cxx           kinematic faults (FaultInput, FaultSet),
+                            cross-fault profiles (inclined shear,
+                            trishear, Okada elastic dislocation, fault
+                            bend, detachment fold),
+                            hard linkage (joinTraces), lateral motion of
+                            the columns (lateralSources)
+    isostasy.h/.cxx         regional subsidence: Flexure (thin elastic
+                            plate, banded Cholesky) and ThermalSubsidence
+                            (uniform stretching)
   core/
     types.h                 Vec, Grid, IntGrid, ByteGrid, Volume, GridData,
                             Curve, CurveList, TableList, Point, Node
@@ -40,69 +71,190 @@ src/
     triangulation.h/.cxx    Delaunay triangulation, linear interpolation
   io/
     toml.h/.cxx             small TOML reader
-    toml_input.h/.cxx       TOML run files and .grid maps ->
-                            keyword text for GridReader
-    grid_reader.h/.cxx      GridReader: line parser of .grid files and of
-                            keyword text in memory (.gridb via gridb.h)
-    grid_input.h/.cxx       GridInput: keyword registry, INCLUDE, re-read rules
-    grid_data.h/.cxx        rank and conversion of raw keyword values
+    run_file.h/.cxx         readRunFile(): a TOML run file straight into
+                            ModelInput, every table and key checked;
+                            readMapFile(): one .grid or .gridb map
+    grid_reader.h/.cxx      GridReader: line parser of .grid results (and
+                            of .gridb results through gridb.h)
+    grid_data.h/.cxx        rank and conversion of raw values of a result
     grid_writer.h/.cxx      write(...) for every data type (.grid or .gridb),
                             also the top-layer fractions of a ColumnGrid
     gridb.h/.cxx            binary .gridb files: records, to and from text
     surface_names.h/.cxx    BATHYMETRY / SURFACE_<time> names
-    surface_import.h/.cxx   BATHYMETRY_FILE: X Y Z / IRAP import, resampling
+    surface_import.h/.cxx   bathymetry import: X Y Z / IRAP points,
+                            resampling
     result_export.h/.cxx    export of a result: ParaView (.pvd, .vts),
                             NetCDF (.nc)
 ```
 
 Dependencies go one way: `app → model → processes → core`, and
 `model → io → core`. `core` includes nothing of the other folders,
-`processes` only `core` (a process gets its keywords as its own input
-struct, never `ModelInput`), and `io` only `core`. All code is in
-`namespace stdsa`.
+`processes` only `core` (a process function gets its settings as its own
+struct, never `ModelInput`), and `io` only `core` (`run_file.cxx` also
+fills `ModelInput`). All code is in `namespace stdsa`.
 
-Run state: everything a run keeps from step to step is a member of its
-`Simulation` (columns, wave maps, `ChannelState`, `FaultSet`), or of its
-`GridInput` while reading; there are no function-local statics with state.
-So several input files in one call (`STDSA a.toml b.toml`) give the same
-results as separate calls. The one run-wide table is the sediment types of
-`SedColumn` (count and transportabilities, static), which
-`readInitialState` resets at the start of every run.
+Run state: everything a run keeps from step to step belongs to its
+`Simulation`: the `ModelState`, the process objects (channel paths, fault
+set, flexure plate) and the horizons; there are no function-local statics
+with state. So several run files in one call (`STDSA a.toml b.toml`) give
+the same results as separate calls. The one run-wide table is the
+sediment types of `SedColumn` (count and transportabilities, static),
+which `buildInitialState` resets at the start of every run.
 
 ## 2. Main classes
 
-- **`Simulation`** (`model/simulation.h`): one run. `run()` reads the input
-  (`readInput`, `reportInput`, `selectProcesses`), then for each cycle
-  calls `step(icycle)`, which runs the processes in a fixed order:
-  1. new top layer
-  2. refill of the channels reworked in the previous step
-  3. waves (energy, then dispersion by waves)
+- **`ModelInput`** (`model/model_input.h`): the settings of a run as
+  `readRunFile` reads them. Each process table is one struct, declared in
+  the process header; tables with several groups (`[[dispersion]]`,
+  `[[fault]]`, ...) hold one entry per group in every field, a key a group
+  leaves out being 0, an empty curve or an empty map. Group maps are one
+  `Volume` slice per group.
+
+  | Member | Struct | Table |
+  |---|---|---|
+  | `wave` | `WaveInput` (`waves.h`) | `[[wave]]` |
+  | `wave_currents` | `WaveCurrentInput` (`wave_currents.h`) | `[wave_currents]` |
+  | `disp` | `DispersionInput` (`dispersion.h`) | `[[dispersion]]` |
+  | `channel` | `ChannelInput` (`channels.h`) | `[[channel]]` |
+  | `sflow` | `SheetFlowInput` (`sheet_flow.h`) | `[[sheet_flow]]` |
+  | `stream` | `StreamPowerInput` (`stream_power.h`) | `[stream_power]` |
+  | `growth` | `GrowthInput` (`growth.h`) | `[[growth]]` |
+  | `compaction` | `CompactionInput` (`compaction.h`) | `[compaction]` |
+  | `tect` | `TectonicsInput` (`tectonics.h`) | `[[tectonics]]` |
+  | `fault` | `FaultInput` (`faults.h`) | `[[fault]]` |
+  | `struct_order`, `struct_substeps` | (plain members) | `[structure]` |
+  | `flexure` | `FlexureInput` (`isostasy.h`) | `[flexure]` |
+  | `thermal` | `ThermalInput` (`isostasy.h`) | `[thermal]` |
+
+  `readRunFile` checks every table and key (unknown keys, kinds of values,
+  missing keys, map sizes and geometry) and resolves relative paths; maps
+  are read as `(float)strtod` of their text, so a `.grid` map and the
+  same values typed in the run file give the same model.
+- **`buildInitialState`** (`model/initial_state.h`): a new run starts
+  from its bathymetry (a map, a plane or imported points) on a basement
+  of the base fractions. A run with `continue_from` reads the result it
+  continues from: every step of it becomes a layer, lowered by its
+  `HORIZON_SHIFT` and with its composition taken from where the faults
+  moved it (`HORIZON_DX`, `HORIZON_DY`); the maps of its last step
+  (tectonics, fault throw, flexure, wave and flow maps) are carried on.
+  The header and the initial layers are written to the new result.
+- **`Process`** (`model/process.h`): one process of the time steps. A
+  process has a name (used in messages and in the surface budget),
+  `describe()` (its settings, at the start), `prepare()` (before any
+  process of a (sub-)step runs), `run(StepTime, ModelState, ResultFile,
+  log)` and `reportTotals()` (after the budget). `ModelState` is what the
+  processes change: the sediment columns, the surface, the tectonics and
+  the maps written with every step (wave energy, currents, turbidity,
+  sheet flow). `StepTime` is the span of a step or sub-step. A map that
+  a process makes in the first step is written with the initial state
+  (unless carried from the result continued from). `makeTransport`
+  (`model/transport.h`) checks the settings and lists the processes a run
+  uses, in the order they run:
+  1. channel refill: the channels reworked in the step before are filled
+     with the load they held
+  2. waves (energy, then dispersion by waves)
+  3. wave currents
   4. slope dispersion
   5. channels (flow, erosion, deposition, rework)
-  6. growth
-  7. tectonics and faults
-  8. output (`writeStep`)
+  6. sheet flow
+  7. stream power
+  8. growth
 
-  The state of a run lives in its members (`columns_`, wave maps,
-  `channels_`, `faults_`), not in globals.
-- **`ModelInput`** (`model/model_input.h`): all keyword values, filled by
-  `GridInput` through `registerKeywords()`. The keywords of each process
-  are one input struct, declared in the process header, one entry per
-  `<PROCESS>_FACTOR` group:
+  The process classes are thin: each calls the functions of its
+  `processes/` file with the state, the cell side, the step times, the
+  sea-level curve and its settings struct, for example
+  `disperseSediment(s.top, s.columns, cellside, t.begin, t.end,
+  sealevel_curve, in.disp)`; the per-group functions inside a process
+  take single values. A new process is a new class in `transport.cxx` and
+  one line in `makeTransport`.
+- **`Simulation`** (`model/simulation.h`): one run. `run()` reads the
+  run file and builds the initial state (`readInput`), sets up the
+  processes (`setup`), then calls `step()` for each step:
+  1. a new top layer on every column
+  2. the transport processes in their order (`transport`)
+  3. compaction
+  4. the structure (`Structure::run`)
+  5. the output (`writeStep`)
 
-  | Member | Struct | Keywords |
-  |---|---|---|
-  | `wave` | `WaveInput` (`waves.h`) | `WAVE_FACTOR`, `WAVE_SED_FACTOR`, `WAVE_SOURCES`, `TIME_WAVE_CURVE` |
-  | `disp` | `DispersionInput` (`dispersion.h`) | `DISP_FACTOR`, `LEVEL_DISP_CURVE`, `TIME_DISP_CURVE`, `DISP_MAP` |
-  | `channel` | `ChannelInput` (`channels.h`) | `CHANNEL_FACTOR`, `CHANNEL_REWORK_FACTOR`, `CHANNEL_EVENT_PERIOD`, `CHANNEL_EVENT_DURATION`, `CHANNEL_SOURCES`, `TIME_CHANNEL_CURVE` |
-  | `growth` | `GrowthInput` (`growth.h`) | `GROWTH_FACTOR`, `GROWTH_SED_ID`, `LEVEL_GROWTH_CURVE`, `GROWTH_MAP`, `TIME_GROWTH_CURVE`, `ERG_GROWTH_CURVE`, `CLARITY_GROWTH_CURVE` |
-  | `tect` | `TectonicsInput` (`tectonics.h`) | `TECT_FACTOR`, `TECT_MAP`, `TIME_TECT_CURVE` |
-  | `fault` | `FaultInput` (`faults.h`) | `FAULT_*`, `TIME_FAULT_CURVE` |
+  With `[structure]` order "start" or sub-steps, each sub-step runs the
+  transport and `moveStructure` (the structure before the transport for
+  order "start", after it for "end"); compaction and output follow once.
+  `moveStructure` adds the new uplift to the surface at once, and
+  `writeStep` then writes the surface less the tectonics, so the result
+  has the same frame as in the default order, where `Structure::run`
+  takes the old uplift off the surface and `writeStep` adds the new one
+  after writing.
 
-  A process is called with the grid state (`top`, `columns`), the cell
-  side, the step times, the sea-level curve and its input struct, for
-  example `disperseSediment(top, columns, cellside, t0, t1, sealevel_curve,
-  in.disp)`; the per-group functions inside a process take single values.
+  After each process `afterProcess` checks the surface for NaN or infinite
+  values (the run stops with the process, step and node) and adds the
+  volume by which the process raised and lowered the surface to its row
+  of the surface budget; for the structure this is the change of the
+  uplift. `run()` prints the budget at the end of the run.
+- **`Structure`** (`model/structure.h`): moves the tectonics, then the
+  faults, then the thermal subsidence (`ThermalSubsidence::step`) and
+  last the flexure: the load change since the start of the run
+  (`Flexure::load`: the surface less the initial one, the water depth
+  less the initial one) is solved for the deflection (`Flexure::solve`),
+  whose change in the step is taken off the tectonics. `Flexure::setup`
+  builds the plate grid (model grid plus a margin) and factorises its
+  banded matrix once; the model loads are spread on it and the
+  deflection read back bilinearly. Lateral fault motion is handed to
+  `Simulation::moveColumns`, which gathers the columns
+  (`ColumnGrid::gather`) and the surface (keeping each column's elevation
+  in the frame of the old tectonics) and moves the horizons.
+- **`Horizons`** (`model/horizons.h`): with compaction or lateral motion
+  the run keeps every surface it wrote, how far it has sunk since, where
+  erosion cut it and how far each layer has moved. `compactColumns`
+  lowers a surface by what the sediment below it lost, and stops moving
+  it where erosion cut it (the lowest surface of the step lies below it).
+  After the last step `Horizons::write` writes `HORIZON_SHIFT` (with
+  lateral motion: the written surface less the one followed) and
+  `HORIZON_DX`, `HORIZON_DY`; `buildInitialState` and the export
+  (`erodedSurfaces`, `stateGrid`) use them.
+
+  Sheet flow and stream power share `moveByOverlandFlow` (sheet_flow.cxx):
+  the water from a source grid is routed over the land, highest node
+  first, and each node erodes up to the transport capacity or deposits
+  above it, passing its load on; the sea gets the coarse load next to the
+  entry and the fines as a plume. Sheet flow splits the water among the
+  lower neighbours by slope, with increments of at most 0.25 m. Stream
+  power (`erodeByStreamPower`, uniform runoff on the land, an
+  `ErosionLaw`) sends it down the steepest neighbour over the surface with
+  its depressions filled (`fillDepressions`, priority flood from the sea;
+  from the grid edges only if there is no sea), limits erosion to the
+  incision of `streamIncision` (the stream-power law solved implicitly
+  from the outlets up) and uses increments of at most 1 m.
+
+  `FaultSet::addDisplacement` sums each fault's slip; when a fault with
+  `link_to` reaches its `link_threshold`, `linkFault` joins its trace to
+  the other one (`joinTraces`), recomputes its response and stops the
+  other fault.
+
+  Profiles (`profile`): `faultResponse` computes the response per m of
+  slip of each node from its distance to the trace and its side: decay,
+  inclined shear (`inclinedShearShape`, bisection for the point of the
+  listric fault under the shear line) or trishear (`trishearShape`,
+  linear velocity field in the tip frame); for the elastic profile
+  `elasticResponse` then replaces it by the sum of Okada rectangles
+  (`okadaSurface`, Chinnery sum of `okadaCorner`) over the trace patches.
+  `addDisplacement` raises the tip of blind trishear and elastic faults
+  with `propagation` and recomputes their response when it moves. The
+  fault-bend profile lifts the band between the surface ends of the two
+  axial surfaces (`flat_depth`, `detachment_depth`) and gives the sheet
+  its lateral speed (1 per m of slip on the flats, cos(dip) over the
+  ramp); the detachment fold lifts a cosine of half-width `fold_width`.
+
+  Lateral motion (`lateral = true`): `faultResponse` also gives each
+  lateral fault its horizontal displacement per m of slip (`ux`, `uy`) and
+  the side of each node (`side`: hanging wall, footwall, beyond the tips).
+  `addDisplacement` adds slip × (ux, uy) to the motion each column has not
+  made yet (`rx_`, `ry_`); `lateralSources` sends every column whole cells
+  (stopped on its side of each lateral fault), lets each node take the
+  column arriving closest to it (if none arrives, the column of its
+  upstream neighbour on the same side of every lateral fault, so a sheet
+  that speeds up is stretched; at the inflow edge, its own copy), moves
+  the rest of the motion with the columns and returns the source node of
+  every node.
 - **`SedColumn`** (`core/sediment_column.h`): the layers of one node,
   stored as one flat `vector<float>` (`numSediments()` values per layer,
   basement first). Erosion, deposition and load operations work on it. The
@@ -110,11 +262,11 @@ results as separate calls. The one run-wide table is the sediment types of
   run (static).
 - **`ColumnGrid`** (`core/column_grid.h`): all columns, stored row by row
   in one `vector<SedColumn>`; `addEmptyLayer`, `removeTopLayer`,
-  `mergeTopLayer`, `addLayerFromTops`, `createBasement`.
-- **`GridReader` / `GridInput`** (`io/`): reading `.grid` and `.gridb`
-  results and the keyword text made from TOML input (`io/toml_input.h`);
-  `write(...)` in `io/grid_writer.h` writes results, text or binary
-  (`io/gridb.h`) as the file name says.
+  `mergeTopLayer`, `addLayerFromTops`, `createBasement`, `gather` (lateral
+  motion).
+- **`GridReader`** (`io/grid_reader.h`): reads `.grid` and `.gridb`
+  results (`continue_from`, export); `write(...)` in `io/grid_writer.h`
+  writes results, text or binary (`io/gridb.h`) as the file name says.
 
 **Code conventions.**
 - **Grids:** a grid `g` is indexed `g(ix, iy)`, with `nx = g.n_rows` (west

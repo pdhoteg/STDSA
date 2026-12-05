@@ -31,7 +31,7 @@ namespace stdsa {
 
 bool updateTectonics(Grid& tectonics, // uplift position (updated)
   float timebeg, float timeend, // times in ka
-  const TectonicsInput& in) { // tectonics keywords
+  const TectonicsInput& in) { // tectonics settings
 
   // Check
   if (in.factor.size() != in.map.n_slices)
@@ -41,12 +41,12 @@ bool updateTectonics(Grid& tectonics, // uplift position (updated)
 
   // Find parameters 
   float time = (timebeg + timeend) / 2.0F;
-  float timeinc = timeend - timebeg;
+  float duration = timeend - timebeg;
 
   // Process each group
   int ngroups = (int)(in.factor.size()); // Number of factor-map-curve groups
   for (int igroup = 0; igroup < ngroups; igroup++) {
-    float factor = in.factor(igroup) * timeinc *
+    float factor = in.factor(igroup) * duration *
       interpolateValue(in.time_curve[igroup], time, 1.0F);
     if (factor == 0)
       continue;

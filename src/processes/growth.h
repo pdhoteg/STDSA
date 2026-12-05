@@ -26,15 +26,15 @@ Description
 
 namespace stdsa {
 
-/// Growth keywords as read (one entry per GROWTH_FACTOR group)
+/// Settings of the growth ([[growth]]; one entry per group)
 struct GrowthInput {
-  Vec factor; // GROWTH_FACTOR: growth rate (m/ka)
-  Vec sed_id; // GROWTH_SED_ID: sediment grown (1 = SED1, ...)
-  CurveList level_curve; // LEVEL_GROWTH_CURVE: factor vs depth (2-col)
-  Volume map; // GROWTH_MAP: factor map of each group
-  CurveList time_curve; // TIME_GROWTH_CURVE: factor vs time
-  CurveList erg_curve; // ERG_GROWTH_CURVE: factor vs wave energy
-  CurveList clarity_curve; // CLARITY_GROWTH_CURVE: NOT USED YET
+  Vec factor; // factor: growth rate (m/ka)
+  Vec sed_id; // sed_id: sediment grown (1 = SED1, ...)
+  CurveList level_curve; // level_curve: factor vs depth (2-col)
+  Volume map; // map: factor map of each group
+  CurveList time_curve; // time_curve: factor vs time
+  CurveList energy_curve; // energy_curve: factor vs wave energy
+  CurveList clarity_curve; // clarity_curve: factor vs turbidity
 };
 
 /// Grow or accumulate sediments in situ
@@ -43,7 +43,22 @@ bool growSediment(Grid& top, // top (updated)
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
   const GrowthInput& in, // growth keywords
-  const Grid& erg_map, // wave energy (empty: no effect)
-  const Grid& clarity_map); // NOT USED YET
+  const Grid& energy_map, // wave energy (empty: no effect)
+  const Grid& turbidity_map); // turbidity (empty: no effect)
+
+/// Whether any active group has a clarity curve
+bool growthUsesClarity(const GrowthInput& in);
+
+/// Thickness (m) of the sediment that is not grown (no group's sed_id),
+/// above the basement, at each node
+void clasticThickness(const ColumnGrid& columns, const GrowthInput& in,
+  Grid& thick);
+
+/// Turbidity (m/ka): the rate at which sediment that is not grown built up
+/// under water in the step (thickness now minus thickness before, over
+/// duration), spread out by smoothing to the turbid water around it
+void turbidityMap(const ColumnGrid& columns, const GrowthInput& in,
+  const Grid& top, float sealevel, const Grid& before, float duration,
+  Grid& turbidity);
 
 } // namespace stdsa

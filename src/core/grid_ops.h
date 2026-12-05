@@ -174,6 +174,8 @@ int countZerosIn(IntGrid& matrix);
 int countNonZerosIn(IntGrid& matrix);
 /// Find maximum of a matrix
 float maxElement(const Grid& matrix);
+/// One pass of a 5-point smoothing filter (edges repeat the edge value)
+Grid smooth5(const Grid& a);
 /// Accumulate the contents of a vector of float
 ///   (force first element to 0)
 void cumSum(std::vector<float> &vector);

@@ -43,37 +43,37 @@ bool simulateWaves(Grid& top, // top (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const WaveInput& in, // wave keywords
-  Grid& erg, // wave energy (updated)
-  Grid& ergvx, // wave energy vector (updated)
-  Grid& ergvy) {
+  const WaveInput& in, // wave settings
+  Grid& energy_w, // wave energy (updated)
+  Grid& energy_x, // wave energy vector (updated)
+  Grid& energy_y) {
 
   // Check
   size_t numgroups = in.factor.size();
   if (in.time_curve.size() != numgroups) {
-    cerr << "ERROR: WAVE module: Incompatible number of parameters" << endl;
+    cerr << "ERROR: waves: settings do not match the number of groups" << endl;
     return false;
   }
 
-  float timeinc = timeend - timebeg;
+  float duration = timeend - timebeg;
   float time = (timebeg + timeend) / 2.0F;
-  float sealev_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
-  float sealev_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
+  float sealevel_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
+  float sealevel_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
 
-  float sealev = (sealev_start + sealev_end) / 2.0F;
+  float sea_level = (sealevel_start + sealevel_end) / 2.0F;
 
   for (int igroup = 0; igroup < numgroups; igroup++) {
     bool ok = waveGroup(top, // top (updated)
       cellside, // cell side in m
-      sealev,
+      sea_level,
       time,
       in.factor(igroup), // Dimensionless wave process intensity
       in.sources[igroup], // sources (3+nsed_-col: x, y, water, sedn)
       in.time_curve[igroup], // time-wave curve
-      erg, // energy to add to (updated)
-      ergvx, ergvy); // Energy vector averaged
+      energy_w, // energy to add to (updated)
+      energy_x, energy_y); // Energy vector averaged
     if (!ok) {
-      cerr << "WAVE module: ERROR in group " << igroup + 1 << endl;
+      cerr << "ERROR: waves failed in group " << igroup + 1 << endl;
       return false;
     }
   }
@@ -83,30 +83,30 @@ bool simulateWaves(Grid& top, // top (updated)
 
 bool waveGroup(Grid& top, // top (updated)
   float cellside, // cell side in m
-  float sealev, // sea level
+  float sea_level, // sea level
   float time, // time [ka]
   float wave_factor, // factor
   const Grid& wave_sources, // sources (3-col: azim, amplit, period)
   const Curve& time_wave_curve,
-  Grid& erg, // energy (updated)
-  Grid& ergvx, // wave energy vector accumulated (updated)
-  Grid& ergvy) {
+  Grid& energy_w, // energy (updated)
+  Grid& energy_x, // wave energy vector accumulated (updated)
+  Grid& energy_y) {
 
   float wave_factor_time = interpolateValue(time_wave_curve, time, 1.0F) * wave_factor;
 
   int numsrcs = (int)wave_sources.n_cols;
   if (numsrcs <= 0) {
-    cerr << "WAVE module: No sources found in wave group" << endl;
+    cerr << "ERROR: waves: a group has no sources" << endl;
     return false;
   }
   for (int isrc = 0; isrc < numsrcs; isrc++) {
     waveSource(top, // top (updated)
       cellside, // cell side in m
-      sealev, // sea level
+      sea_level, // sea level
       wave_factor_time, // factor
       wave_sources.col(isrc), // time-wave curve
-      erg,
-      ergvx, ergvy);
+      energy_w,
+      energy_x, energy_y);
   }
 
   return true;
@@ -114,12 +114,12 @@ bool waveGroup(Grid& top, // top (updated)
 
 bool waveSource(Grid& top, // top (updated)
   float cellside, // cell side in m
-  float sealev, // sea level
+  float sea_level, // sea level
   float wave_factor_time, // factor
   const Vec& wave_source, // source (3-col: azim, amplit, period)
-  Grid& erg, // energy (updated)
-  Grid& ergvx, // wave energy vector accumulated (updated)
-  Grid& ergvy) {
+  Grid& energy_w, // energy (updated)
+  Grid& energy_x, // wave energy vector accumulated (updated)
+  Grid& energy_y) {
 
   float azim = wave_source[0] - 180.0F; // Relative to south
   float height = wave_source[1] * wave_factor_time;
@@ -133,7 +133,7 @@ bool waveSource(Grid& top, // top (updated)
   Grid orthoerg; // Allocated in wavePowerOrtho(...)
   Grid orthoaz; // Allocated in wavePowerOrtho(...)
   wavePowerOrtho(rotgrid, // top [m]
-    cellside, sealev, // cell side [m], sea level [m]
+    cellside, sea_level, // cell side [m], sea level [m]
     height, period, // wave height [m], wave period [s]
     orthoerg, orthoaz);
 
@@ -141,7 +141,7 @@ bool waveSource(Grid& top, // top (updated)
   // The vectors below use the energy of this source only (srcerg)
   Grid srcerg(size(top), arma::fill::zeros);
   ok = unRotateGridAccum(srcerg, azim, orthoerg);
-  erg += srcerg;
+  energy_w += srcerg;
 
   // Restore rotation to energy vector grid and accumulate
   Grid ergaz;
@@ -150,14 +150,14 @@ bool waveSource(Grid& top, // top (updated)
   // Unrotate azimuth values (add azim)
   ok = unRotateAngleGrid(ergaz, azim, orthoaz);
   // Note: Wave azimuth is opposite to wave source direction
-  addRadialToCartesian(ergvx, ergvy, ergaz, srcerg);
+  addRadialToCartesian(energy_x, energy_y, ergaz, srcerg);
 
   return true;
 }
 
 /// Find power dissipation in orthogonal grid
 void wavePowerOrtho(const Grid& orthotop, // top [m]
-  float cellside, float sealev, // cell side [m], sea level [m]
+  float cellside, float sea_level, // cell side [m], sea level [m]
   float wheight, float wperiod, // wave height [m], wave period [s]
   Grid& orthoerg, // power dissipated (W/m^2) (result)
   Grid& orthoaz) { // wave azimuth [deg] (result)
@@ -169,7 +169,7 @@ void wavePowerOrtho(const Grid& orthotop, // top [m]
   // Allocate matrix of wave velocities and populate
   Grid wavevel;
   wavevel.set_size(size(orthotop));
-  bool ok = waveVelField(orthotop, sealev, wperiod, wavevel);
+  bool ok = waveVelField(orthotop, sea_level, wperiod, wavevel);
 
   int nx = orthotop.n_rows;
   int ny = orthotop.n_cols;
@@ -188,7 +188,7 @@ void wavePowerOrtho(const Grid& orthotop, // top [m]
 
   // Assign 0 to emerged cells
   for (int ix = 0; ix < nx; ix++) { // Loop per each element of ergline
-    if (orthotop(ix, 0) - sealev > 0)
+    if (orthotop(ix, 0) - sea_level > 0)
       ergline[ix] = 0;
   } // for (int ix = 0; ix < nx; ix++)
 
@@ -211,7 +211,7 @@ void wavePowerOrtho(const Grid& orthotop, // top [m]
       // Limit movement if a node in the way is dry
       if (dx > 1.0F) {
         for (int i = 1; i <= min((int)floor(dx), nx-ix-1); i++) {
-          if (orthotop(ix + i, iy) > sealev) {
+          if (orthotop(ix + i, iy) > sea_level) {
             dx = (float)i;
             break;
           }
@@ -219,7 +219,7 @@ void wavePowerOrtho(const Grid& orthotop, // top [m]
       }
       else if (dx < -1.0F) {
         for (int i = -1; i >= max((int)ceil(dx), -ix); i--) {
-          if (orthotop(ix + i, iy) > sealev) {
+          if (orthotop(ix + i, iy) > sea_level) {
             dx = (float)i;
             break;
           }
@@ -233,17 +233,17 @@ void wavePowerOrtho(const Grid& orthotop, // top [m]
     // Dissipate
     for (int ix = 0; ix < nx; ix++) { // Loop per each element of ergline
 
-      float depnew = sealev - orthotop(ix, iy);
-      float depold = iy > 0 ? sealev - orthotop(ix, iy - 1) : depnew;
+      float depnew = sea_level - orthotop(ix, iy);
+      float depold = iy > 0 ? sea_level - orthotop(ix, iy - 1) : depnew;
       float depmean = (depold + depnew) / 2.0F;
-      float ergnew = 0; // New transported energy (power per unit crest length)
+      float energy_new = 0; // New transported energy (power per unit crest length)
       if (depnew > 0 && depmean > 0) {
         // Wave length corrected for depth
         float wlen = wlen_deep * waveVel(wperiod, depmean) / cel_deep;
         float r = (float)dm::exp(-6.28f * depmean / wlen); // Relative amplitude method
-        ergnew = ergline[ix] * (float)dm::exp(-cellside * r * k); // Transmitted
-        orthoerg(ix, iy) = ergline[ix] - ergnew; // Dissipated
-        ergline[ix] = ergnew;
+        energy_new = ergline[ix] * (float)dm::exp(-cellside * r * k); // Transmitted
+        orthoerg(ix, iy) = ergline[ix] - energy_new; // Dissipated
+        ergline[ix] = energy_new;
       }
       else { // Dry
         orthoerg(ix, iy) = ergline[ix];

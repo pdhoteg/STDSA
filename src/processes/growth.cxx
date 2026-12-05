@@ -34,11 +34,11 @@ bool growSediment(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const GrowthInput& in, // growth keywords
-  const Grid& erg_map, // wave energy (empty: no effect)
-  const Grid& clarity_map) { // NOT USED YET
+  const GrowthInput& in, // growth settings
+  const Grid& energy_map, // wave energy (empty: no effect)
+  const Grid& turbidity_map) { // turbidity (empty: no effect)
 
-  float timeinc = timeend - timebeg;
+  float duration = timeend - timebeg;
   float timeavg = (timebeg + timeend) / 2.0F;
 
   // Check
@@ -47,16 +47,16 @@ bool growSediment(Grid& top, // top (updated)
     in.level_curve.size() != numgroups ||
     in.map.n_slices != numgroups ||
     in.time_curve.size() != numgroups ||
-    in.erg_curve.size() != numgroups ||
+    in.energy_curve.size() != numgroups ||
     in.clarity_curve.size() != numgroups) {
-    cerr << "ERROR: GROWTH module: Incompatible number of parameters" << endl;
+    cerr << "ERROR: growth: settings do not match the number of groups" << endl;
     return false;
   }
 
   vector<float> factors(numgroups, 0); // Nonmap factors for each group
   
   for (int igroup = 0; igroup < numgroups; igroup++) {
-    factors[igroup] += in.factor[igroup] * timeinc *
+    factors[igroup] += in.factor[igroup] * duration *
       interpolateValue(in.time_curve[igroup], timeavg, 1.0F);
   }
   vector<float> load = SedColumn::emptyLoad();
@@ -72,7 +72,7 @@ bool growSediment(Grid& top, // top (updated)
   if (toprange > 0) {
     int ncells = max(nx, ny);
     float searate = maxCurveRate(time_sealevel_curve);
-    nsteps = (int)(ncells * searate * timeinc / toprange * 2);
+    nsteps = (int)(ncells * searate * duration / toprange * 2);
   }
   // Limit nsteps
   if (nsteps < 1)
@@ -82,7 +82,7 @@ bool growSediment(Grid& top, // top (updated)
 
   for (int inct = 0; inct < nsteps; inct++) {
 
-    float time = timebeg + timeinc / nsteps * (inct + 0.5F);
+    float time = timebeg + duration / nsteps * (inct + 0.5F);
     float sea = interpolateValue(time_sealevel_curve, time, 0.0F);
 
     for (int iy = 0; iy < ny; iy++) {
@@ -99,11 +99,14 @@ bool growSediment(Grid& top, // top (updated)
           if (in.map.n_slices > 0 && in.map.n_rows == nx && in.map.n_cols == ny)
             load_group *= in.map(ix, iy, igroup); // [igroup] [iy] [ix] ;
           // Growth according to wave energy:
-          if (erg_map.n_rows ==nx && erg_map.n_cols == ny) {
-            float erg = erg_map(ix, iy);
-            load_group *= interpolateValue(in.erg_curve[igroup], erg, 1.0F);
+          if (energy_map.n_rows ==nx && energy_map.n_cols == ny) {
+            float energy_w = energy_map(ix, iy);
+            load_group *= interpolateValue(in.energy_curve[igroup], energy_w, 1.0F);
           }
-          // Growth according to clarity: (NOT IMPLEMENTED)
+          // Growth according to water clarity (turbidity):
+          if (turbidity_map.n_rows == nx && turbidity_map.n_cols == ny)
+            load_group *= interpolateValue(in.clarity_curve[igroup],
+              turbidity_map(ix, iy), 1.0F);
           // Now add to the load for all groups
           load[id1] += load_group;
         }
@@ -118,6 +121,56 @@ bool growSediment(Grid& top, // top (updated)
 
 
   return true;
+}
+
+bool growthUsesClarity(const GrowthInput& in) {
+  for (size_t ig = 0; ig < in.factor.n_elem; ig++)
+    if (in.factor(ig) != 0 && ig < in.clarity_curve.size() &&
+      !in.clarity_curve[ig].empty())
+      return true;
+  return false;
+}
+
+void clasticThickness(const ColumnGrid& columns, const GrowthInput& in,
+  Grid& thick) {
+  int nsed = SedColumn::numSediments();
+  vector<bool> grown(nsed, false);
+  for (size_t ig = 0; ig < in.sed_id.n_elem; ig++) {
+    int id1 = (int)(in.sed_id[ig] + 0.5F) - 1;
+    if (id1 >= 0 && id1 < nsed)
+      grown[id1] = true;
+  }
+  int nx = columns.numCols();
+  int ny = columns.numRows();
+  thick.zeros(nx, ny);
+  for (int iy = 0; iy < ny; iy++) {
+    for (int ix = 0; ix < nx; ix++) {
+      const SedColumn& col = columns(ix, iy);
+      double sum = 0;
+      for (int layer = 1; layer < (int)col.nLayers(); layer++)
+        for (int is = 0; is < nsed; is++)
+          if (!grown[is])
+            sum += col[layer][is];
+      thick(ix, iy) = (float)sum;
+    }
+  }
+}
+
+void turbidityMap(const ColumnGrid& columns, const GrowthInput& in,
+  const Grid& top, float sealevel, const Grid& before, float duration,
+  Grid& turbidity) {
+  const int kPasses = 25; // Smoothing: about 350 m (3.5 cells) around
+  clasticThickness(columns, in, turbidity);
+  if (duration <= 0 || before.n_elem != turbidity.n_elem) {
+    turbidity.zeros();
+    return;
+  }
+  for (size_t i = 0; i < turbidity.n_elem; i++) {
+    float rate = (turbidity[i] - before[i]) / duration;
+    turbidity[i] = (top[i] < sealevel && rate > 0) ? rate : 0.0F;
+  }
+  for (int i = 0; i < kPasses; i++)
+    turbidity = smooth5(turbidity);
 }
 
 } // namespace stdsa

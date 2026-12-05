@@ -60,8 +60,8 @@ constexpr float kSlopeCoeff = 100.0F; // Slope coefficient
 
 /// Number of time increments that keeps the explicit scheme stable for the
 /// largest dispersion coefficient (at least 5)
-int stableIncrements(float timeinc, float max_coeff, float cellside) {
-  int nsteps = (int)(4 * timeinc * kSlopeCoeff * SedColumn::maxTrans() *
+int stableIncrements(float duration, float max_coeff, float cellside) {
+  int nsteps = (int)(4 * duration * kSlopeCoeff * SedColumn::maxTrans() *
     max_coeff / (cellside * cellside));
   return nsteps < 5 ? 5 : nsteps;
 }
@@ -90,17 +90,17 @@ bool disperseSediment(Grid& top, // top (updated)
   if (in.level_curve.size() != numgroups ||
     in.time_curve.size() != numgroups ||
     in.map.n_slices != numgroups) {
-    cerr << "ERROR: DISPERSION module: Incompatible number of parameters" << endl;
+    cerr << "ERROR: dispersion: settings do not match the number of groups" << endl;
     return false;
   }
 
   if (isAllZero(in.factor))
     return true; // Nothing to do, but no error
 
-  float timeinc = timeend - timebeg;
+  float duration = timeend - timebeg;
   float time = (timebeg + timeend) / 2.0F;
-  float sealev_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
-  float sealev_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
+  float sealevel_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
+  float sealevel_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
 
   // Number of increments from the largest coefficient
   float max_disp_sum = 0; // Sum of maximum dispersion coefficients
@@ -115,10 +115,10 @@ bool disperseSediment(Grid& top, // top (updated)
     factors[igroup] = in.factor(igroup) * interpolateValue(in.time_curve[igroup], time, 1.0F);
     max_disp_sum += factors[igroup] * max_disp_level * max_disp_map;
   }
-  int nsteps = stableIncrements(timeinc, max_disp_sum, cellside);
+  int nsteps = stableIncrements(duration, max_disp_sum, cellside);
 
   // Coefficient from geometry and time, to be multiplied by coefficient from data
-  float coeff = timeinc * kSlopeCoeff / (cellside * cellside * nsteps);
+  float coeff = duration * kSlopeCoeff / (cellside * cellside * nsteps);
 
   addDispersionLayers(columns);
 
@@ -156,8 +156,8 @@ bool disperseSediment(Grid& top, // top (updated)
   Grid coeffs_map;
   for (int inct = 0; inct < nsteps; inct++) {
     // Sea level in the middle of this increment
-    float sealevelused = sealev_start +
-      (sealev_end - sealev_start) / ((float)nsteps) * ((float)inct + 0.5F);
+    float sealevelused = sealevel_start +
+      (sealevel_end - sealevel_start) / ((float)nsteps) * ((float)inct + 0.5F);
 
     // Sum of the group coefficient maps
     if (inct == 0 || !all_fixed) {
@@ -187,24 +187,24 @@ bool disperseByWaves(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const float wave_sed_factor, // factor
-  const Grid& wave_erg_map) { // wave energy map
+  const Grid& wave_energy_map) { // wave energy map
 
-  if (wave_erg_map.empty())
+  if (wave_energy_map.empty())
     return false;
 
-  float timeinc = timeend - timebeg;
-  int nsteps = stableIncrements(timeinc,
-    wave_erg_map.max() * wave_sed_factor, cellside);
-  float coeff = timeinc * kSlopeCoeff / (cellside * cellside * nsteps);
+  float duration = timeend - timebeg;
+  int nsteps = stableIncrements(duration,
+    wave_energy_map.max() * wave_sed_factor, cellside);
+  float coeff = duration * kSlopeCoeff / (cellside * cellside * nsteps);
 
   addDispersionLayers(columns);
 
-  Grid topnew = wave_erg_map;
+  Grid topnew = wave_energy_map;
   for (int inct = 0; inct < nsteps; inct++)
-    dispersionIncrement(topnew, columns, wave_erg_map, coeff * wave_sed_factor);
+    dispersionIncrement(topnew, columns, wave_energy_map, coeff * wave_sed_factor);
 
   columns.removeTopLayer(); // Remove the working top layer
-  topnew -= wave_erg_map;
+  topnew -= wave_energy_map;
   top += topnew;
 
   return true;
@@ -326,7 +326,7 @@ bool dispersionIncrement(Grid& topused, // top (updated)
   if (hasInf(topnew, iybad, ixbad)) {
     cerr << "WARNING: dispersion: top has a non-number at row " <<
       iybad << ", column " << ixbad << endl;
-    cerr << "  Reduce dispersion factor" << endl;
+    cerr << "  Use a smaller dispersion factor" << endl;
     topnew(ixbad, iybad) = topused(ixbad, iybad);
   }
 

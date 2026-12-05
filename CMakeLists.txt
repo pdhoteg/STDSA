@@ -19,7 +19,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-set(STDSA_VERSION "Rev. 1.0")
+set(STDSA_VERSION "1.0")
 
 # Results must not depend on fused multiply-add
 if(NOT MSVC)

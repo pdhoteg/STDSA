@@ -43,7 +43,7 @@ simulateChannels(Grid& top, // top (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const ChannelInput& in, // channel keywords
+  const ChannelInput& in, // channel settings
   const vector<int>& mult, // events in this step of each group
   ChannelState& state) { // paths (overwritten), load held, shift calls (updated)
 
@@ -55,14 +55,14 @@ simulateChannels(Grid& top, // top (updated)
     in.time_curve.size() != numgroups ||
     in.event_period.n_rows != numgroups ||
     in.event_duration.n_rows != numgroups) {
-    cerr << "ERROR: CHANNEL module: Incompatible number of parameters" << endl;
+    cerr << "ERROR: channels: settings do not match the number of groups" << endl;
     return false;
   }
 
-  float timeinc = timeend - timebeg;
+  float dt = timeend - timebeg;
   float timeavg = (timebeg + timeend) * 0.5F;
-  float sealev_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
-  float sealev_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
+  float sealevel_start = interpolateValue(time_sealevel_curve, timebeg, 0.0F);
+  float sealevel_end = interpolateValue(time_sealevel_curve, timeend, 0.0F);
 
   int ny = top.n_cols;
   int nx = top.n_rows;
@@ -78,8 +78,8 @@ simulateChannels(Grid& top, // top (updated)
       bool ok = channelGroup(top, // top (updated)
         columns, // sediments (updated)
         cellside, // cell side in m
-        timeinc, // duration in ka
-        sealev_start, sealev_end, // sea level at start and end
+        dt, // duration in ka
+        sealevel_start, sealevel_end, // sea level at start and end
         in.factor[igroup] * time_factor, // Channel process intensity
         in.event_period[igroup],
         in.event_duration[igroup],
@@ -88,7 +88,7 @@ simulateChannels(Grid& top, // top (updated)
         state.paths[igroup], // near path points and distances (result)
         state.shift_calls);
       if (!ok) {
-        cerr << "ERROR: CHANNEL module: Error in group " << igroup + 1 << endl;
+        cerr << "ERROR: channels failed in group " << igroup + 1 << endl;
         return false;
       }
     } // for (int igroup = 0; igroup < numgroups; igroup++)
@@ -101,8 +101,8 @@ bool
 channelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
-  float sealev_start, float sealev_end, // sea level at start and end
+  float dt, // duration in ka
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_factor, // Dimensionless channel process intensity
   float channel_event_period,
   float channel_event_duration,
@@ -114,7 +114,7 @@ channelGroup(Grid& top, // top (updated)
   if (mult <= 0)
     return true;
 
-  float sealevavg = (sealev_start + sealev_end) * 0.5F;
+  float sealevavg = (sealevel_start + sealevel_end) * 0.5F;
   Grid topused = top; // Make copy of last top
 
   int ny = top.n_cols;
@@ -122,11 +122,11 @@ channelGroup(Grid& top, // top (updated)
 
   int numsources = (int)sources.n_cols;
   if (numsources <= 0) {
-    cerr << "ERROR: CHANNEL module: No sources found in group" << endl;
+    cerr << "ERROR: channels: a group has no sources" << endl;
   }
 
   // Number of times shifting channel is recorded
-  int niter = std::min(100, max(1, (int)(timeinc / 5.0F)));
+  int niter = std::min(100, max(1, (int)(dt / 5.0F)));
 
   // Source file contains 5+ columns:
   // 1: x position (in units of cell side, cell size in m is in deltxy)
@@ -143,7 +143,7 @@ channelGroup(Grid& top, // top (updated)
       sources(0, isrc) / cellside > float(nx) ||
       sources(1, isrc) / cellside < 0.0F ||
       sources(1, isrc) / cellside > float(ny)) {
-      cerr << "ERROR: Source " << isrc << " out of bounds!" << endl;
+      cerr << "ERROR: channels: source " << isrc + 1 << " is outside the grid" << endl;
       return false;
     }
     sourcepos[isrc] = Point(sources(0, isrc) / cellside,
@@ -162,7 +162,7 @@ channelGroup(Grid& top, // top (updated)
   float flowtime_sec = channel_event_duration; // Flow time in seconds
   float flowfact = 1.0F; // Factor to multiply flow rate
   if (flowtime_sec <= 0)
-    flowtime_sec = timeinc / mult * 3.1E10F;
+    flowtime_sec = dt / mult * 3.1E10F;
   if (flowtime_sec < 1E4F) { // Spike event (less than about 3 hours)
     flowfact = flowtime_sec / 1E4F;
     flowtime_sec = 1E4F;
@@ -202,8 +202,8 @@ channelGroup(Grid& top, // top (updated)
       SubBasins subbas;
       findSubBasins(top, sourcepos[isrc], subbas);
       
-      float timeinc_std = 0.01F;
-      float filltime = flowtime - timeinc_std;
+      float duration_std = 0.01F;
+      float filltime = flowtime - duration_std;
       if (filltime < 0)
         filltime= 0;
       fillSubBasins(top, columns, subbas, cellside, filltime,
@@ -271,12 +271,12 @@ void reworkChannels(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
-  float sealev_start, float sealev_end, // sea level at start and end
-  const ChannelInput& in, // channel keywords
+  float sealevel_start, float sealevel_end, // sea level at start and end
+  const ChannelInput& in, // channel settings
   const vector<int>& mult, // events in this step of each group
   ChannelState& state) { // paths; load held after erosion
 
-  float timeinc = timeend - timebeg;
+  float dt = timeend - timebeg;
   float timeavg = (timebeg + timeend) * 0.5F;
 
   size_t numgroups = in.factor.size();
@@ -289,9 +289,9 @@ void reworkChannels(Grid& top, // top (updated)
     reworkChannelGroup(top, // top (updated)
       columns, // sediments (updated)
       cellside, // cell side in m
-      timeinc, // duration in ka
+      dt, // duration in ka
       time_factor,
-      sealev_start, sealev_end, // sea level at start and end
+      sealevel_start, sealevel_end, // sea level at start and end
       in.factor(igroup), // Dimensionless channel process intensity
       in.rework_factor(igroup), // Rework intensity
       in.event_period(igroup),
@@ -307,9 +307,9 @@ void reworkChannels(Grid& top, // top (updated)
 void reworkChannelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
+  float dt, // duration in ka
   float time_factor, // factor due to time curve
-  float sealev_start, float sealev_end, // sea level at start and end
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_factor, // dimensionless intensity of channel process
   float channel_rework_factor, // rework intensity
   float channel_event_period,
@@ -325,7 +325,7 @@ void reworkChannelGroup(Grid& top, // top (updated)
     return;
   channel_rework_factor *= time_factor;
 
-  float sealevel = (sealev_start + sealev_end) * 0.5F;
+  float sealevel = (sealevel_start + sealevel_end) * 0.5F;
 
   int ny = top.n_cols;
   int nx = top.n_rows;
@@ -335,7 +335,7 @@ void reworkChannelGroup(Grid& top, // top (updated)
   float flowtime_sec = channel_event_duration; // Flow time in seconds
   float flowfact = 1.0F; // Factor to nultiply flow rate
   if (flowtime_sec <= 0)
-    flowtime_sec = timeinc / mult * 3.1E10F;
+    flowtime_sec = dt / mult * 3.1E10F;
   if (flowtime_sec < 1E4F) { // Spike event (less than about 3 hours)
     flowfact = flowtime_sec / 1E4F;
   }
@@ -397,12 +397,12 @@ void refillChannels(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
   float timebeg, float timeend, // times in ka
-  float sealev_start, float sealev_end, // sea level at start and end
-  const ChannelInput& in, // channel keywords
+  float sealevel_start, float sealevel_end, // sea level at start and end
+  const ChannelInput& in, // channel settings
   const vector<int>& mult, // events in this step of each group
   ChannelState& state) { // paths; IO: load held (deposited)
 
-  float timeinc = timeend - timebeg;
+  float dt = timeend - timebeg;
   float timeavg = (timebeg + timeend) * 0.5F;
 
   size_t numgroups = state.paths.size();
@@ -415,9 +415,9 @@ void refillChannels(Grid& top, // top (updated)
     refillChannelGroup(top, // top (updated)
       columns, // sediments (updated)
       cellside, // cell side in m
-      timeinc, // duration in ka
+      dt, // duration in ka
       time_factor,
-      sealev_start, sealev_end, // sea level at start and end
+      sealevel_start, sealevel_end, // sea level at start and end
       in.rework_factor(igroup), // Rework intensity
       in.event_period(igroup),
       in.event_duration(igroup),
@@ -432,9 +432,9 @@ void refillChannels(Grid& top, // top (updated)
 void refillChannelGroup(Grid& top, // top (updated)
   ColumnGrid& columns, // sediments (updated)
   float cellside, // cell side in m
-  float timeinc, // duration in ka
+  float dt, // duration in ka
   float time_factor, // factor due to time curve
-  float sealev_start, float sealev_end, // sea level at start and end
+  float sealevel_start, float sealevel_end, // sea level at start and end
   float channel_rework_factor, // rework intensity
   float channel_event_period,
   float channel_event_duration,
@@ -450,7 +450,7 @@ void refillChannelGroup(Grid& top, // top (updated)
 
   channel_rework_factor *= time_factor;
 
-  float sealevel = (sealev_start + sealev_end) / 2.0F;
+  float sealevel = (sealevel_start + sealevel_end) / 2.0F;
 
   int ny = top.n_cols;
   int nx = top.n_rows;  
@@ -460,7 +460,7 @@ void refillChannelGroup(Grid& top, // top (updated)
   float flowtime_sec = channel_event_duration; // Flow time in seconds
   float flowfact = 1.0F; // Factor to nultiply flow rate
   if (flowtime_sec <= 0)
-    flowtime_sec = timeinc / mult * 3.1E10F;
+    flowtime_sec = dt / mult * 3.1E10F;
   if (flowtime_sec < 1E4F) { // Spike event (less than about 3 hours)
     flowfact = flowtime_sec / 1E4F;
   }
@@ -538,8 +538,8 @@ void advanceChannel(Grid& top, // top (updated)
   float sealevel,
   float cellside,
   float channel_factor, // dimensionless factor
-  float timeinc, // time increment [ka]
-  float flowin, // flow input [m3/s] times CHANNEL_FACTOR
+  float dt, // time increment [ka]
+  float flowin, // flow input [m3/s] times the channel factor
   float* sed_inflow, // sed input [m3/s], nsed_ elements
   bool issrcabovesl, // Whether source is above SL
   bool issrcsteady) { // Whether source is steady
@@ -568,11 +568,11 @@ void advanceChannel(Grid& top, // top (updated)
 
   float width = sectionWidth(flowin); // Channel width in m
 
-  float timeinc_std = 0.01F; // Standard time increment for channels (10 a)
+  float duration_std = 0.01F; // Standard time increment for channels (10 a)
   // Number of iterations
   // Find maximum delta t from diff coeff and cell side
   float deltat = 0.5 * cellarea / coeff;
-  int niter = timeinc_std / deltat;
+  int niter = duration_std / deltat;
   if (niter < 1)
     niter = 1;
 
@@ -581,7 +581,7 @@ void advanceChannel(Grid& top, // top (updated)
   float loadtotal = 0;
   for (int is = 0; is < (int)SedColumn::numSediments(); is++) {
     load[is] = sed_inflow[is] * 3.1E10F; // Convert from m^3/s to m3/ka
-    load[is] *= timeinc_std / cellarea; // Convert to m height per ka
+    load[is] *= duration_std / cellarea; // Convert to m height per ka
     
     loadtotal += load[is]; // Accumulate total height per ka
   }
@@ -597,7 +597,7 @@ void advanceChannel(Grid& top, // top (updated)
   buildProfile(top, nodepath, sealevel, profile);
   
   profnew = profile; // Save the previous profile
-  float fact_joint = (timeinc_std / niter) * coeff * 0.5 / cellarea;
+  float fact_joint = (duration_std / niter) * coeff * 0.5 / cellarea;
 
   for (int iter = 0; iter < niter; iter++) {
     float inflow_equiv = SedColumn::equivOf(load.data());
@@ -612,7 +612,7 @@ void advanceChannel(Grid& top, // top (updated)
     assert(!profile.empty());
     
     // Process first node
-    profnew(0) += loadtotal * timeinc_std / niter;
+    profnew(0) += loadtotal * duration_std / niter;
     // Process tie by tie
     for (int i = 0; i < profile.size() - 1; i++) {
       float ytrans = fact_joint * 0.5 * (profile(i) - profile(i + 1));
@@ -659,7 +659,7 @@ void advanceChannel(Grid& top, // top (updated)
   // Disperse channel erosion and deposition
   // Semiempirical coefficients:
   float scoeff = 10000.0F; // Standard for fluvial dispersion
-  float timediff = timeinc_std * 100.0F; // Time through which diffusion acts
+  float timediff = duration_std * 100.0F; // Time through which diffusion acts
 
   // Number of increments to stay within stability range
   int nsteps = (int)(8 * timediff * scoeff * SedColumn::maxTrans()

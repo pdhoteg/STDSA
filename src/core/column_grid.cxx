@@ -99,6 +99,12 @@ void ColumnGrid::mergeTopLayer() {
   }
 }
 
+void ColumnGrid::gather(const std::vector<int>& src) {
+  std::vector<SedColumn> old = cols_;
+  for (size_t i = 0; i < cols_.size() && i < src.size(); i++)
+    cols_[i] = old[src[i]];
+}
+
 void print(const ColumnGrid& columns) {
   for (int iy = 0; iy < columns.numRows(); iy++) {
     for (int ix = 0; ix < columns.numCols(); ix++) {

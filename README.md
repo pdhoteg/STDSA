@@ -4,10 +4,12 @@
 
 STDSA is a forward model of how sedimentary basins fill over geological time.
 On a 2-D grid it moves sediment downslope by diffusion, routes it through
-channels, grows carbonate in place, reworks it with waves, and moves the
-ground with tectonic uplift, subsidence and faults, all under a changing sea
-level. The deposit of every time step is kept as a layer, so the result is a
-full 3-D stratigraphy that can be cut, mapped and exported.
+channels and as sheet flow, grows carbonate in place, reworks it with waves
+and the longshore currents they drive, compacts it as it is buried, and
+moves the ground with tectonic uplift, subsidence and faults, flexural
+isostasy and thermal subsidence, all under a changing sea level. The deposit
+of every time step is kept as a layer, so the result is a full 3-D
+stratigraphy that can be cut, mapped and exported.
 
 | Process | What it does |
 |---|---|
@@ -15,8 +17,14 @@ full 3-D stratigraphy that can be cut, mapped and exported.
 | Channels | flow from point sources along down-slope paths: erosion, deposition, rework, filling of closed basins |
 | Growth | in-place production (carbonate, organic) controlled by depth, wave energy, water clarity and time |
 | Waves | wave energy from offshore sources with refraction and dissipation; dispersion by waves |
+| Wave currents | longshore currents driven by waves breaking at an angle to the shore; drift of sediment along the coast |
+| Sheet flow | unconfined flow from source areas spreading downhill: erosion, sorted deposition, and a sediment plume where it reaches the sea |
+| Stream power | rivers fed by rain on all the land, cutting valleys into rising ground (detachment-limited incision, solved implicitly) and carrying the debris to fans, lakes and the sea |
+| Compaction | loss of porosity with burial depth: buried layers thin and the horizons above them sink |
 | Tectonics | vertical uplift and subsidence from maps and time curves |
-| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper |
+| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper; relay ramps and hard linkage of overlapping faults; cross-fault profiles (exponential decay, listric inclined shear, trishear fault-propagation folds with tip propagation, elastic dislocation, flat–ramp–flat fault-bend folds, detachment folds); lateral motion of the sediment columns (strike-slip offset, heave); structure before or after transport, in sub-steps |
+| Flexure | isostatic response of an elastic plate (or local, Airy) to the changing load of sediment, water and, optionally, thrust sheets and folds (flexural foreland basins) |
+| Thermal subsidence | post-rift subsidence of stretched lithosphere as it cools (stretching-factor map) |
 | Sea level | any sea-level curve; runs can also go forward into the future |
 
 Runs are described in a TOML file. Results are `.grid` (text) or `.gridb`
@@ -95,6 +103,10 @@ the initial and final surface, deposit thickness, composition, and two
 sections coloured by sediment type. Each example's `NOTE.md` says which
 values to compare with its real-world analog.
 
+`examples/wheeler.py` draws the Wheeler diagram and the systems tracts of a
+result along a section, and `examples/sedfault.py` the throw, throw rate and
+growth strata along its faults (see [examples/README.md](examples/README.md)).
+
 ### 3. Make your own run
 
 Copy an example run file and change it:
@@ -148,7 +160,9 @@ Things to try:
 
 - change `step_count`, `step_duration` or the sea-level curve;
 - change `factor` of a process group, or add a group (`[[channel]]`,
-  `[[wave]]`, `[[growth]]`, `[[tectonics]]`, `[[fault]]`);
+  `[[wave]]`, `[wave_currents]`, `[[sheet_flow]]`, `[[growth]]`,
+  `[compaction]`, `[[tectonics]]`, `[[fault]]`, `[structure]`,
+  `[flexure]`, `[thermal]`);
 - start from your own bathymetry: a `.grid` map, X Y Z points or an IRAP grid
   in world coordinates (`[bathymetry] file = ...`);
 - continue a finished run with `continue_from = "my_runs/lagoon/result.gridb"`.
@@ -163,17 +177,17 @@ own folder when the environment variable `STDSA_RUN_RELATIVE` is set.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 21 runs, one for each classic
+[`examples/`](examples/README.md) holds 35 runs, one for each classic
 depositional setting, each with its nearest real-world analog and what to
 check:
 
 | Group | Examples |
 |---|---|
-| Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · meandering river |
-| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · strandplain |
-| Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs |
+| Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · meandering river · sheetflood fan delta |
+| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · strandplain · longshore spit · compacting mud delta |
+| Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas |
 | Deep water | basin-floor turbidite fan · gullied slope |
-| Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough |
+| Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp rift · flexural sag delta · offset fan belt · listric rollover delta · blind thrust fold · footwall uplift gulf · fault-bend piggy-back basin · detachment fold growth strata · thrust range and foreland · thrust-load foredeep |
 | Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 
 Each folder holds the run file, its maps and curves, a note, the result and
@@ -200,13 +214,17 @@ without fused multiply-add.
 CMakeLists.txt        build and tests
 src/
   app/                the STDSA program
-  model/              the run: input, time loop, output
+  model/              the run: settings, initial state, processes,
+                      time loop, output
   processes/          dispersion, channels, basins, growth, waves,
-                      tectonics, faults
+                      wave currents, sheet flow, stream power,
+                      compaction,
+                      tectonics, faults, flexure and thermal
+                      subsidence
   core/               sediment columns, grids, geometry, triangulation
   io/                 TOML run files, .grid/.gridb reading and writing,
                       surface import, ParaView and NetCDF export
-examples/             21 example runs and their scripts
+examples/             35 example runs and their scripts
 tests/                ctest script
 docs/
   FILE_FORMATS.md     run files, maps, results, export
