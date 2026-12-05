@@ -28,7 +28,8 @@ Description
          faults, thermal subsidence, flexure
       5. writes the step: TIME, SEALEVEL, SURFACE_<time>, SED, the maps of
          the processes, TECTONICS, FAULT_THROW, FLEX_DEFLECTION,
-         THERMAL_SUBS
+         THERMAL_SUBS (and with [maps] erosion = true, EROSION and
+         EXHUMATION)
     With [structure] order = "start" or sub-steps, the structure moves the
     surface before (or after) the transport of each sub-step instead.
 
@@ -112,6 +113,10 @@ private:
   size_t structure_row_ = 0;
   size_t lateral_row_ = 0;
   Grid top_before_; // Surface before the current process
+
+  // [maps] erosion = true
+  Grid step_change_; // Change of the surface by the transport in the step
+  Grid exhumation_; // Thickness eroded since the start of the run (m)
   size_t budgetRow(const std::string& name);
   /// Add the change of the surface since top_before_ (or dz, if given) to
   /// budget row irow, check the surface for NaN/Inf, then set top_before_

@@ -29,7 +29,7 @@ src/
     structure.h/.cxx        Structure: tectonics, faults, thermal
                             subsidence and flexure
     horizons.h/.cxx         Horizons: the written surfaces, followed under
-                            compaction and lateral fault motion
+                            compaction, lateral fault motion and folding
     simulation.h/.cxx       Simulation: set-up, time loop, surface budget,
                             export, postprocessing
   processes/
@@ -43,8 +43,11 @@ src/
     sheet_flow.h/.cxx       sheet flow: routing of water from source maps,
                             erosion, deposition and the plume at the sea
                             (moveByOverlandFlow, shared with stream power)
-    stream_power.h/.cxx     stream-power erosion of the land by runoff
-                            (StreamPowerInput, erodeByStreamPower)
+    stream_power.h/.cxx     stream-power erosion of the land by runoff,
+                            orographic rain (StreamPowerInput,
+                            erodeByStreamPower)
+    hillslope.h/.cxx        hillslope diffusion of the land (HillslopeInput,
+                            diffuseHillslopes)
     basins.h/.cxx           sub-basins (filling of closed depressions)
     growth.h/.cxx           in-situ growth (carbonates, aggradation),
                             turbidity for growth by water clarity
@@ -56,7 +59,9 @@ src/
                             trishear, Okada elastic dislocation, fault
                             bend, detachment fold),
                             hard linkage (joinTraces), lateral motion of
-                            the columns (lateralSources)
+                            the columns (lateralSources), displacement at
+                            depth (responseAt), thrust sequences, thrust
+                            stacking
     isostasy.h/.cxx         regional subsidence: Flexure (thin elastic
                             plate, banded Cholesky) and ThermalSubsidence
                             (uniform stretching)
@@ -118,11 +123,14 @@ which `buildInitialState` resets at the start of every run.
   | `channel` | `ChannelInput` (`channels.h`) | `[[channel]]` |
   | `sflow` | `SheetFlowInput` (`sheet_flow.h`) | `[[sheet_flow]]` |
   | `stream` | `StreamPowerInput` (`stream_power.h`) | `[stream_power]` |
+  | `hillslope` | `HillslopeInput` (`hillslope.h`) | `[hillslope]` |
   | `growth` | `GrowthInput` (`growth.h`) | `[[growth]]` |
   | `compaction` | `CompactionInput` (`compaction.h`) | `[compaction]` |
   | `tect` | `TectonicsInput` (`tectonics.h`) | `[[tectonics]]` |
   | `fault` | `FaultInput` (`faults.h`) | `[[fault]]` |
-  | `struct_order`, `struct_substeps` | (plain members) | `[structure]` |
+  | `thrust_seq` | `ThrustSequenceInput` (`faults.h`) | `[thrust_sequence]` |
+  | `struct_order`, `struct_substeps`, `fold_layers`, `fold_depth_step`, `stack_thrusts` | (plain members) | `[structure]` |
+  | `map_erosion` | (plain member) | `[maps]` |
   | `flexure` | `FlexureInput` (`isostasy.h`) | `[flexure]` |
   | `thermal` | `ThermalInput` (`isostasy.h`) | `[thermal]` |
 
@@ -157,8 +165,9 @@ which `buildInitialState` resets at the start of every run.
   4. slope dispersion
   5. channels (flow, erosion, deposition, rework)
   6. sheet flow
-  7. stream power
-  8. growth
+  7. hillslope diffusion
+  8. stream power
+  9. growth
 
   The process classes are thin: each calls the functions of its
   `processes/` file with the state, the cell side, the step times, the
@@ -202,7 +211,26 @@ which `buildInitialState` resets at the start of every run.
   `Simulation::moveColumns`, which gathers the columns
   (`ColumnGrid::gather`) and the surface (keeping each column's elevation
   in the frame of the old tectonics) and moves the horizons.
-- **`Horizons`** (`model/horizons.h`): with compaction or lateral motion
+
+  `FaultSet::addDisplacement` first picks the fault of a thrust sequence
+  that slips (`updateSequence`; by accumulated slip, or by the taper of
+  the crests on the surface at the start of the (sub-)step) and keeps the
+  slip of each fault (`lastSlip`). With `fold_layers`, `Structure::fold`
+  then rescales every layer of each column by the difference of the
+  displacement at its top and base (`FaultSet::responseAt`: the response
+  of a copy of the fault made shallower by the depth, cached every
+  `fold_depth_step` m and interpolated) and moves the horizons by
+  `Horizons::fold`. With `stack_thrusts`, `lateralSources` lets the
+  columns of a slipping thrust cross onto its footwall, keeps the motion
+  of the sheet for them (`carried_x_`, `carried_y_`), gives them the node
+  when they meet a footwall column and lists the footwall columns covered
+  (`buried()`); `Structure` sums their sediment in `FAULT_BURIED`.
+  With `[maps] erosion = true`, `Simulation` keeps the change of the
+  surface by the transport in the step (`step_change_`) and its eroded
+  part summed over the run (`exhumation_`), both moved with the columns,
+  and writes `EROSION` and `EXHUMATION`.
+- **`Horizons`** (`model/horizons.h`): with compaction, lateral motion or
+  folding of buried layers
   the run keeps every surface it wrote, how far it has sunk since, where
   erosion cut it and how far each layer has moved. `compactColumns`
   lowers a surface by what the sediment below it lost, and stops moving

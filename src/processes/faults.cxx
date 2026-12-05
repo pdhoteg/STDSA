@@ -506,12 +506,14 @@ bool faultResponse(Fault& fault, int nx, int ny, float cellside) {
 }
 
 /// Build all faults from the variables read
-bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
-  std::ostream& ostr) {
+bool FaultSet::build(const FaultInput& in, const ThrustSequenceInput& seq,
+  float cellside, int nx, int ny, std::ostream& ostr) {
   faults_.clear();
   slip_.clear();
   linked_.clear();
   absorbed_.clear();
+  seq_.clear();
+  seq_rule_ = 0;
   nx_ = nx;
   ny_ = ny;
   cellside_ = cellside;
@@ -683,6 +685,65 @@ bool FaultSet::build(const FaultInput& in, float cellside, int nx, int ny,
   slip_.assign(nf, 0.0);
   linked_.assign(nf, false);
   absorbed_.assign(nf, false);
+  last_slip_.assign(nf, 0.0F);
+  depth_resp_.assign(nf, std::vector<Grid>());
+
+  // Thrust sequence
+  in_seq_.assign(nf, false);
+  seq_back_.assign(nf, false);
+  if (seq.rule != 0) {
+    const char* id = "ERROR: [thrust_sequence]: ";
+    size_t m = seq.faults.n_elem;
+    if (m < 2) {
+      ostr << id << "faults needs two faults or more" << endl;
+      return false;
+    }
+    for (size_t k = 0; k < m; k++) {
+      float x = seq.faults(k);
+      if (x != std::floor(x) || x < 1 || x > nf) {
+        ostr << id << "fault " << x << " is not a fault (1 to " << nf << ")"
+          << endl;
+        return false;
+      }
+      int f = (int)x - 1;
+      if (faults_[f].link >= 0) {
+        ostr << id << "fault " << f + 1 << " has link_to; a fault of the "
+          "sequence cannot link" << endl;
+        return false;
+      }
+      if (seq.rule == 2 && in_seq_[f]) {
+        ostr << id << "with rule = \"taper\" each fault comes once" << endl;
+        return false;
+      }
+      in_seq_[f] = true;
+      seq_.push_back(f);
+    }
+    if (seq.rule == 1) {
+      size_t ns = seq.slip.n_elem;
+      if (ns != 1 && ns != m) {
+        ostr << id << "slip needs one value or one per fault listed" << endl;
+        return false;
+      }
+      for (size_t k = 0; k < m; k++) {
+        double v = seq.slip(ns == 1 ? 0 : k);
+        if (!(v > 0)) {
+          ostr << id << "slip must be above 0" << endl;
+          return false;
+        }
+        seq_slip_.push_back(v);
+      }
+    }
+    else if (!(seq.critical_taper > 0 && seq.critical_taper < 90)) {
+      ostr << id << "rule = \"taper\" needs critical_taper (degrees, above "
+        "0 and below 90)" << endl;
+      return false;
+    }
+    seq_rule_ = (int)seq.rule;
+    seq_taper_ = seq.critical_taper;
+    seq_pos_ = 0;
+    seq_acc_ = 0;
+    seq_active_ = seq_[0];
+  }
   rx_.reset();
   ry_.reset();
   if (lateral()) {
@@ -760,6 +821,8 @@ bool FaultSet::linkFault(size_t i) {
   if (!faultResponse(f, nx_, ny_, cellside_))
     return false;
   faults_[i] = f;
+  if (i < depth_resp_.size())
+    depth_resp_[i].clear();
   faults_[f.link].factor = 0; // Its slip goes on along the joined fault
   linked_[i] = true;
   absorbed_[f.link] = true;
@@ -774,9 +837,79 @@ bool FaultSet::active() const {
   return false;
 }
 
+/// Fault of the thrust sequence that slips from time on
+void FaultSet::updateSequence(float time, const Grid& surface,
+  std::ostream& log) {
+  int m = (int)seq_.size();
+  if (seq_rule_ == 1) {
+    while (seq_pos_ < m - 1 && seq_acc_ >= seq_slip_[seq_pos_]) {
+      seq_pos_++;
+      seq_acc_ = 0;
+      log << endl << "  Thrust sequence: fault " << seq_[seq_pos_] + 1 <<
+        " takes the slip at " << time << " ka" << endl;
+    }
+    seq_active_ = seq_[seq_pos_];
+    return;
+  }
+
+  // Crest of each thrust: height (mean surface) and centre
+  vector<double> h(m, 0.0), cx(m, 0.0), cy(m, 0.0);
+  for (int k = 0; k < m; k++) {
+    const Grid& r = faults_[seq_[k]].response;
+    double top = arma::abs(r).max();
+    double sum = 0, sx = 0, sy = 0;
+    int n = 0;
+    for (int j = 0; j < ny_; j++)
+      for (int i = 0; i < nx_; i++)
+        if (top > 0 && std::fabs((double)r(i, j)) >= 0.5 * top) {
+          sum += surface(i, j);
+          sx += i * (double)cellside_;
+          sy += j * (double)cellside_;
+          n++;
+        }
+    if (n > 0) {
+      h[k] = sum / n;
+      cx[k] = sx / n;
+      cy[k] = sy / n;
+    }
+  }
+  auto slope = [&](int a, int b) { // Degrees, from crest a down to b
+    double d = std::hypot(cx[b] - cx[a], cy[b] - cy[a]);
+    return d > 0 ? dm::atan2(h[a] - h[b], d) * 180.0 / PI : 0.0;
+  };
+  int front = seq_pos_;
+  int hi = 0;
+  for (int k = 1; k <= front; k++)
+    if (h[k] > h[hi])
+      hi = k;
+  if (front < m - 1 && slope(hi, front + 1) >= seq_taper_) {
+    seq_pos_ = ++front;
+    seq_active_ = seq_[front];
+    log << endl << "  Thrust sequence: fault " << seq_active_ + 1 <<
+      " starts at " << time << " ka (wedge taper " << slope(hi, front) <<
+      " degrees)" << endl;
+    return;
+  }
+  if (front > 0 && (hi == front || slope(hi, front) < seq_taper_)) {
+    int low = 0;
+    for (int k = 1; k < front; k++)
+      if (h[k] < h[low])
+        low = k;
+    seq_active_ = seq_[low];
+    if (!seq_back_[seq_active_]) {
+      seq_back_[seq_active_] = true;
+      log << endl << "  Thrust sequence: fault " << seq_active_ + 1 <<
+        " slips out of sequence from " << time << " ka (wedge below its "
+        "critical taper)" << endl;
+    }
+    return;
+  }
+  seq_active_ = seq_[front];
+}
+
 /// Add the vertical displacement of all faults to tectonics
 bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
-  float timeend, Grid& throwinc, std::ostream& log) {
+  float timeend, Grid& throwinc, const Grid& surface, std::ostream& log) {
   // Hard linkage reached in an earlier interval
   for (size_t i = 0; i < faults_.size(); i++) {
     const Fault& f = faults_[i];
@@ -791,6 +924,10 @@ bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
       " m), joined length = " << faults_[i].length << " m" << endl;
   }
 
+  if (seq_rule_ != 0)
+    updateSequence(timebeg, surface, log);
+  std::fill(last_slip_.begin(), last_slip_.end(), 0.0F);
+
   throwinc.set_size(tectonics.n_rows, tectonics.n_cols);
   throwinc.fill(0.0F);
   float time = (timebeg + timeend) / 2.0F;
@@ -802,8 +939,13 @@ bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
       return false;
     float slip = f.factor * duration *
       interpolateValue(f.time_curve, time, 1.0F);
+    if (seq_rule_ != 0 && in_seq_[ifault] && (int)ifault != seq_active_)
+      slip = 0;
+    last_slip_[ifault] = slip;
     if (slip == 0)
       continue;
+    if (seq_rule_ == 1 && (int)ifault == seq_active_)
+      seq_acc_ += std::fabs((double)slip);
     // Blind fault: the tip rises by propagation x slip along the dip
     // (slip accumulated to the middle of this interval)
     if (f.propagation > 0 && f.tip0 > 0 &&
@@ -816,6 +958,8 @@ bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
         f.tip = tip;
         if (!faultResponse(f, nx_, ny_, cellside_))
           return false;
+        if (ifault < depth_resp_.size())
+          depth_resp_[ifault].clear();
       }
     }
     slip_[ifault] += std::fabs((double)slip);
@@ -825,9 +969,82 @@ bool FaultSet::addDisplacement(Grid& tectonics, float timebeg,
     if (f.lateral) {
       rx_ += slip * f.ux;
       ry_ += slip * f.uy;
+      if (ifault < carried_x_.size() && !carried_x_[ifault].empty()) {
+        rx_ += slip * carried_x_[ifault];
+        ry_ += slip * carried_y_[ifault];
+      }
     }
   }
   tectonics += throwinc;
+  return true;
+}
+
+bool FaultSet::depthDependent(size_t i) const {
+  FaultProfile p = faults_[i].profile;
+  return p == FaultProfile::InclinedShear || p == FaultProfile::Trishear ||
+    p == FaultProfile::FaultBend || p == FaultProfile::DetachmentFold;
+}
+
+/// Displacement per m of slip of fault i at depth level * depth_step_
+bool FaultSet::buildDepth(size_t i, int level) {
+  Fault g = faults_[i];
+  double d = level * depth_step_;
+  g.lateral = false;
+  Grid& out = depth_resp_[i][level];
+  if (g.profile != FaultProfile::Trishear) {
+    if (d >= g.detach) { // Below the detachment: does not move
+      out.zeros(nx_, ny_);
+      return true;
+    }
+    g.detach = (float)(g.detach - d);
+  }
+  g.flat = (float)std::max(0.0, (double)g.flat - d);
+  g.tip = (float)std::max(0.0, (double)g.tip - d);
+  if (g.profile != FaultProfile::DetachmentFold && d > 0) {
+    // The trace down the dip, towards the hanging wall
+    double dip = g.dip * PI / 180.0;
+    double shift = d * dm::cos(dip) / dm::sin(dip);
+    size_t np = g.trace.size();
+    Curve moved = g.trace;
+    for (size_t k = 0; k < np; k++) {
+      V2 r = {0, 0};
+      if (k > 0)
+        r = r + unit(V2{(double)g.trace[k].x - g.trace[k - 1].x,
+          (double)g.trace[k].y - g.trace[k - 1].y});
+      if (k + 1 < np)
+        r = r + unit(V2{(double)g.trace[k + 1].x - g.trace[k].x,
+          (double)g.trace[k + 1].y - g.trace[k].y});
+      V2 n = hwNormal(unit(r), g.hwside);
+      moved[k].x = (float)(g.trace[k].x + shift * n.x);
+      moved[k].y = (float)(g.trace[k].y + shift * n.y);
+    }
+    g.trace = moved;
+  }
+  if (!faultResponse(g, nx_, ny_, cellside_))
+    return false;
+  out = g.response;
+  return true;
+}
+
+bool FaultSet::responseAt(size_t i, int ix, int iy, double depth,
+  double& r) {
+  const int kMaxLevels = 400;
+  std::vector<Grid>& lv = depth_resp_[i];
+  if (lv.empty()) {
+    lv.resize(1);
+    lv[0] = faults_[i].response;
+  }
+  double x = std::max(0.0, depth) / depth_step_;
+  int k = std::min((int)x, kMaxLevels - 2);
+  double f = std::min(x - k, 1.0);
+  if ((int)lv.size() < k + 2) {
+    size_t old = lv.size();
+    lv.resize(k + 2);
+    for (size_t l = old; l < lv.size(); l++)
+      if (!buildDepth(i, (int)l))
+        return false;
+  }
+  r = (1.0 - f) * lv[k](ix, iy) + f * lv[k + 1](ix, iy);
   return true;
 }
 
@@ -840,6 +1057,14 @@ bool FaultSet::lateral() const {
 }
 
 /// Source node of every node for the lateral motion accumulated so far
+bool FaultSet::carried(int q) const {
+  for (size_t i = 0; i < carried_x_.size(); i++)
+    if (!carried_x_[i].empty() && last_slip_[i] != 0 &&
+        (carried_x_[i][q] != 0 || carried_y_[i][q] != 0))
+      return true;
+  return false;
+}
+
 bool FaultSet::lateralSources(std::vector<int>& src) {
   int nx = nx_, ny = ny_;
   int n = nx * ny;
@@ -851,17 +1076,23 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
   }
   double cs = cellside_;
   // Destination of the column of each node: whole cells of its motion
-  // (none: off the grid)
-  vector<int> dst(n, -1);
+  // (none: off the grid, or buried under a hanging wall: down)
+  vector<int> dst(n, -1), down(n, -1);
+  vector<char> over(n, 0); // Hanging wall carried over the footwall
   for (int qy = 0; qy < ny; qy++) {
     for (int qx = 0; qx < nx; qx++) {
       int q = qy * nx + qx;
+      if (stack_ && carried(q))
+        over[q] = 1; // Part of a sheet on the footwall
       int dx = qx + (int)std::floor((double)rx_(qx, qy) / cs + 0.5);
       int dy = qy + (int)std::floor((double)ry_(qx, qy) / cs + 0.5);
       if (dx < 0 || dx >= nx || dy < 0 || dy >= ny)
         continue;
       // Never to the other side of a lateral fault: back towards the
-      // node to the last one on its side
+      // node to the last one on its side. Stacking: a thrust carries its
+      // hanging wall over the footwall, and the footwall moving under the
+      // hanging wall is buried there
+      bool under = false;
       for (size_t i = 0; i < faults_.size(); i++) {
         const Fault& f = faults_[i];
         if (!f.lateral || f.side.empty() || absorbed_[i])
@@ -870,6 +1101,18 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
         int sd = f.side(dx, dy);
         if (sq == 0 || sd == 0 || sd == sq)
           continue;
+        if (stack_ && dm::sin(f.rake * PI / 180.0) > 0) {
+          // A thrust that does not slip now: carried across its trace by
+          // another fault
+          if (last_slip_[i] == 0)
+            continue;
+          if (sq == 1) {
+            over[q] = 1;
+            continue;
+          }
+          under = true;
+          break;
+        }
         int m = std::max(std::abs(qx - dx), std::abs(qy - dy));
         int ex = dx, ey = dy;
         for (int t = 1; t <= m; t++) {
@@ -882,6 +1125,10 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
             break;
           }
         }
+      }
+      if (under) {
+        down[q] = dy * nx + dx;
+        continue;
       }
       dst[q] = dy * nx + dx;
     }
@@ -897,6 +1144,13 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
     double ex = (q % nx - p % nx) * cs + rx_[q];
     double ey = (q / nx - p / nx) * cs + ry_[q];
     double e = ex * ex + ey * ey;
+    if (stack_ && src[p] >= 0 && over[q] != over[src[p]]) {
+      if (over[q]) { // The hanging wall covers the footwall
+        src[p] = q;
+        best[p] = e;
+      }
+      continue;
+    }
     if (src[p] < 0 || e < best[p]) {
       src[p] = q;
       best[p] = e;
@@ -933,6 +1187,37 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
     if (same)
       src[p] = uy * nx + ux;
   }
+  // Overridden columns covered by a hanging wall: the column that took
+  // their node comes from the hanging-wall side of a lateral fault, theirs
+  // from its footwall
+  buried_.assign(n, -1);
+  if (stack_) {
+    vector<bool> kept(n, false);
+    for (int p = 0; p < n; p++)
+      kept[src[p] < 0 ? p : src[p]] = true;
+    for (int q = 0; q < n; q++) {
+      if (kept[q])
+        continue;
+      if (down[q] >= 0) {
+        buried_[q] = down[q];
+        continue;
+      }
+      int p = dst[q] < 0 ? -1 : dst[q];
+      if (p < 0 || src[p] < 0)
+        continue;
+      int w = src[p];
+      for (size_t i = 0; i < faults_.size(); i++) {
+        const Fault& f = faults_[i];
+        if (!f.lateral || f.side.empty() || absorbed_[i])
+          continue;
+        if (last_slip_[i] != 0 && (f.side(w % nx, w / nx) == 1 ||
+            over[w]) && f.side(q % nx, q / nx) == -1) {
+          buried_[q] = p;
+          break;
+        }
+      }
+    }
+  }
   // The rest of the motion moves with the column
   Grid rx = rx_, ry = ry_;
   bool moved = false;
@@ -947,6 +1232,50 @@ bool FaultSet::lateralSources(std::vector<int>& src) {
     ry_[p] = (float)std::min(std::max(ey, -half), half);
     if (q != p)
       moved = true;
+  }
+  if (stack_ && moved) {
+    // A column of the hanging wall of a thrust now on its footwall keeps
+    // the motion of the sheet
+    carried_x_.resize(faults_.size());
+    carried_y_.resize(faults_.size());
+    for (size_t i = 0; i < faults_.size(); i++) {
+      const Fault& f = faults_[i];
+      if (!f.lateral || f.side.empty() || absorbed_[i] ||
+          !(dm::sin(f.rake * PI / 180.0) > 0))
+        continue;
+      Grid cx(nx, ny, arma::fill::zeros), cy(nx, ny, arma::fill::zeros);
+      bool any = false;
+      const Grid& ox = carried_x_[i];
+      const Grid& oy = carried_y_[i];
+      for (int p = 0; p < n; p++) {
+        int q = src[p];
+        if (f.side(p % nx, p / nx) != -1)
+          continue;
+        int sq = f.side(q % nx, q / nx);
+        double vx = 0, vy = 0;
+        if (sq == 1) {
+          vx = f.ux[q];
+          vy = f.uy[q];
+        }
+        else if (!ox.empty()) {
+          vx = ox[q];
+          vy = oy[q];
+        }
+        if (vx != 0 || vy != 0) {
+          cx[p] = (float)vx;
+          cy[p] = (float)vy;
+          any = true;
+        }
+      }
+      if (any) {
+        carried_x_[i] = cx;
+        carried_y_[i] = cy;
+      }
+      else {
+        carried_x_[i].reset();
+        carried_y_[i].reset();
+      }
+    }
   }
   return moved;
 }
@@ -997,6 +1326,20 @@ void FaultSet::print(std::ostream& ostr) const {
     if (!f.response.empty())
       ostr << "    Per m of slip: max subsidence = " << -f.response.min() <<
         " m, max uplift = " << f.response.max() << " m" << endl;
+  }
+  if (seq_rule_ != 0) {
+    ostr << "  Thrust sequence (" << (seq_rule_ == 1 ? "slip" : "taper") <<
+      "): faults";
+    for (int f : seq_)
+      ostr << " " << f + 1;
+    if (seq_rule_ == 1) {
+      ostr << ", slip (m)";
+      for (double v : seq_slip_)
+        ostr << " " << v;
+    }
+    else
+      ostr << ", critical taper " << seq_taper_ << " degrees";
+    ostr << endl;
   }
 }
 

@@ -361,6 +361,10 @@ public:
       ", n = " << p.n << ", runoff " << p.runoff << " m/a, transport " <<
       p.transport << ", sediment erodibility x " << p.sed_k <<
       ", plume length " << p.plume_length << " m" << endl;
+    if (p.rain_gradient != 0 || p.windward != 0)
+      log << "  orographic rain: gradient " << p.rain_gradient << " per "
+        "km, wind from " << p.wind_azimuth << " degrees, windward factor " <<
+        p.windward << endl;
   }
 
   bool run(const StepTime& t, ModelState& s, ResultFile& out,
@@ -385,6 +389,37 @@ private:
   Grid discharge_; // m3/s
   double lost_ = 0; // Volume carried out over the grid edges (m3)
   double to_sea_ = 0; // Volume brought to the sea (m3)
+};
+
+class Hillslope : public Process {
+public:
+  explicit Hillslope(const ModelInput& in) : Process("hillslope"), in_(in) {}
+
+  void describe(ostream& log) const override {
+    const HillslopeInput& h = in_.hillslope;
+    log << "Hillslope: diffusivity " << h.diffusivity << " m2/ka";
+    if (h.critical_slope > 0)
+      log << ", critical slope " << h.critical_slope;
+    log << endl;
+  }
+
+  bool run(const StepTime& t, ModelState& s, ResultFile& out,
+    ostream& log) override {
+    float sea_level = meanSeaLevel(in_.sealevel_curve, t.begin, t.end);
+    diffuseHillslopes(s.top, s.columns, in_.cellside, t.duration, sea_level,
+      in_.hillslope, moved_, to_sea_);
+    return true;
+  }
+
+  void reportTotals(ostream& log) const override {
+    log << "  hillslope moved " << moved_ * 1e-9 << " km3, " << to_sea_ *
+      1e-9 << " km3 of it into the sea" << endl;
+  }
+
+private:
+  const ModelInput& in_;
+  double moved_ = 0; // Volume moved (m3)
+  double to_sea_ = 0; // Volume moved into the sea (m3)
 };
 
 bool checkStreamPower(const StreamPowerInput& p, ostream& log) {
@@ -468,6 +503,11 @@ bool makeTransport(const ModelInput& in, int nx, int ny,
     return false;
   if (streamPowerOn(in.stream) && !checkStreamPower(in.stream, log))
     return false;
+  if (in.hillslope.diffusivity < 0 || in.hillslope.critical_slope < 0) {
+    log << "ERROR: [hillslope]: diffusivity and critical_slope must be 0 "
+      "or more" << endl;
+    return false;
+  }
 
   bool channels = countActive(in.channel.factor) > 0;
   bool waves = in.wave.factor.n_elem > 0; // Also with zero factors
@@ -493,6 +533,8 @@ bool makeTransport(const ModelInput& in, int nx, int ny,
     list.push_back(make_unique<ChannelFlow>(in, run));
   if (countActive(in.sflow.factor) > 0)
     list.push_back(make_unique<SheetFlow>(in));
+  if (hillslopeOn(in.hillslope))
+    list.push_back(make_unique<Hillslope>(in));
   if (streamPowerOn(in.stream))
     list.push_back(make_unique<StreamPower>(in));
   if (countActive(in.growth.factor) > 0)

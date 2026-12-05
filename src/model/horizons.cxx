@@ -35,9 +35,10 @@ void moveWithColumns(Grid& g, const vector<int>& src, const Grid& told,
 }
 
 void Horizons::start(const vector<Grid>& written, bool compaction,
-  bool lateral, const Grid& top) {
+  bool lateral, bool fold, const Grid& top) {
   compaction_ = compaction;
   lateral_ = lateral;
+  fold_ = fold;
   if (!on())
     return;
   surfaces_ = written;
@@ -96,6 +97,23 @@ void Horizons::move(const vector<int>& src, const Grid& told,
       offy_[k][i] = (float)((double)offy_[k][i] + dy * cellside);
     }
   }
+}
+
+void Horizons::fold(const Grid& top,
+  const std::function<double(int, int, double)>& down) {
+  int nx = (int)top.n_rows, ny = (int)top.n_cols;
+  for (size_t k = 0; k < surfaces_.size(); k++)
+    for (int iy = 0; iy < ny; iy++)
+      for (int ix = 0; ix < nx; ix++) {
+        if (cut_[k](ix, iy))
+          continue;
+        double depth = (double)top(ix, iy) - surfaces_[k](ix, iy) +
+          shifts_[k](ix, iy);
+        if (depth <= 0)
+          continue;
+        shifts_[k](ix, iy) = (float)((double)shifts_[k](ix, iy) +
+          down(ix, iy, depth));
+      }
 }
 
 void Horizons::add(const Grid& surface) {

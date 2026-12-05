@@ -34,6 +34,7 @@ Description
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 
 using namespace std;
 
@@ -126,7 +127,7 @@ bool Simulation::setup() {
   if (!structure_.setup(v, state_, nlayers_ > 1, cerr))
     return false;
   horizons_.start(v.surfaces_written, compaction_, structure_.lateral(),
-    state_.top);
+    structure_.foldLayers(), state_.top);
 
   // Settings of the processes, in the order they run
   for (size_t i = 0; i < transport_.size(); i++)
@@ -183,6 +184,14 @@ bool Simulation::step(int istep) {
   top_before_ = s.top;
   horizons_.beginStep(s.top);
   structure_.beginStep();
+  if (in_.map_erosion) {
+    step_change_.zeros(size(s.top));
+    if (exhumation_.empty()) { // First step: written as initial state
+      exhumation_.zeros(size(s.top));
+      out_.put("EROSION", exhumation_);
+      out_.put("EXHUMATION", exhumation_);
+    }
+  }
   bool tect = structure_.on();
   if (!structure_.split()) {
     if (!transport(t))
@@ -214,7 +223,7 @@ bool Simulation::step(int istep) {
     Grid before = s.tectonics;
     if (!structure_.run(t, s, out_, cerr,
         [this](const vector<int>& src, const Grid& told) {
-          moveColumns(src, told); }))
+          moveColumns(src, told); }, horizons_))
       return false;
     Grid dz = before.empty() ? s.tectonics : Grid(s.tectonics - before);
     if (!afterProcess(structure_row_, istep, &dz))
@@ -224,6 +233,9 @@ bool Simulation::step(int istep) {
 }
 
 bool Simulation::transport(const StepTime& t) {
+  Grid before;
+  if (in_.map_erosion)
+    before = state_.top;
   for (auto& p : transport_)
     p->prepare(t, state_);
   for (size_t i = 0; i < transport_.size(); i++) {
@@ -232,6 +244,8 @@ bool Simulation::transport(const StepTime& t) {
     if (!afterProcess(transport_row_[i], t.step))
       return false;
   }
+  if (in_.map_erosion)
+    step_change_ += state_.top - before;
   return true;
 }
 
@@ -241,7 +255,7 @@ bool Simulation::moveStructure(const StepTime& t) {
   Grid before = s.tectonics;
   if (!structure_.run(t, s, out_, cerr, // Removes the old tectonics
       [this](const vector<int>& src, const Grid& told) {
-        moveColumns(src, told); }))
+        moveColumns(src, told); }, horizons_))
     return false;
   s.top += s.tectonics;
   Grid dz = before.empty() ? s.tectonics : Grid(s.tectonics - before);
@@ -303,6 +317,10 @@ void Simulation::moveColumns(const vector<int>& src, const Grid& told) {
       b.lowered -= d * area;
   }
   horizons_.move(src, told, cs, (int)s.top.n_rows);
+  if (!step_change_.empty())
+    moveWithColumns(step_change_, src, told, false);
+  if (!exhumation_.empty())
+    moveWithColumns(exhumation_, src, told, false);
 }
 
 bool Simulation::writeStep(float sealevel_end) {
@@ -346,6 +364,13 @@ bool Simulation::writeStep(float sealevel_end) {
     if (!m.second->empty())
       out_.put(m.first, *m.second);
   structure_.writeMaps(out_);
+  if (in_.map_erosion) {
+    Grid eroded = arma::clamp(-step_change_, 0.0F,
+      std::numeric_limits<float>::max());
+    exhumation_ += eroded;
+    out_.put("EROSION", eroded);
+    out_.put("EXHUMATION", exhumation_);
+  }
   return true;
 }
 

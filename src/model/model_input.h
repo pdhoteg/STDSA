@@ -36,6 +36,7 @@ Description
 #include "../processes/dispersion.h"
 #include "../processes/faults.h"
 #include "../processes/growth.h"
+#include "../processes/hillslope.h"
 #include "../processes/isostasy.h"
 #include "../processes/sheet_flow.h"
 #include "../processes/stream_power.h"
@@ -112,6 +113,13 @@ struct ModelInput {
   // start, before transport; and the sub-steps a step is split into
   float struct_order = 0;
   float struct_substeps = 1;
+  bool fold_layers = false; // Buried layers move with the fault profiles
+  float fold_depth_step = 100; // Depth spacing of that motion (m)
+  bool stack_thrusts = false; // Thrusts carry the hanging wall over the
+                              // footwall (FAULT_BURIED)
+
+  // Extra maps written with every step ([maps])
+  bool map_erosion = false; // EROSION, EXHUMATION
 
   // Processes
   GrowthInput growth;
@@ -121,8 +129,10 @@ struct ModelInput {
   WaveCurrentInput wave_currents;
   TectonicsInput tect;
   FaultInput fault;
+  ThrustSequenceInput thrust_seq;
   SheetFlowInput sflow;
   StreamPowerInput stream;
+  HillslopeInput hillslope;
   CompactionInput compaction;
   FlexureInput flexure;
   ThermalInput thermal;

@@ -103,6 +103,23 @@ Description
     The 2-D profiles (inclined shear, trishear, fault bend, detachment
     fold) are applied across the
     nearest trace segment and tapered along strike as for decay.
+
+    Thrust sequence ([thrust_sequence]): of the faults it lists, one at a
+    time takes its slip (the others rest):
+      slip: each in the order listed until it has slipped slip m, then the
+        next (list them hinterland to foreland for a forward-breaking
+        sequence, foreland to hinterland for break-back; a fault may come
+        back later in the list: out of sequence)
+      taper: listed hinterland to foreland; the wedge grows by its
+        critical taper. The crest of a thrust is where its uplift per m of
+        slip is at least half its largest; its height is the mean surface
+        there. With crests from the highest one in the wedge to the next
+        thrust ahead sloping at critical_taper (degrees) or more, that
+        thrust starts (the front moves forward); else, with the slope
+        from the highest crest to the front below critical_taper (the
+        wedge is subcritical, e.g. eroded), the thrust behind the front
+        with the lowest crest takes the slip (out of sequence) and
+        thickens the wedge; else the front thrust slips.
 \*---------------------------------------------------------------------------*/
 
 #pragma once
@@ -141,6 +158,14 @@ struct FaultInput {
   Vec bottom_depth; // bottom_depth: depth of the lower edge (m)
   Vec flat_depth; // flat_depth: fault-bend fold, upper flat depth (m)
   Vec fold_width; // fold_width: detachment fold half-width (m)
+};
+
+/// Order in which the thrusts take their slip ([thrust_sequence])
+struct ThrustSequenceInput {
+  Vec faults; // faults: fault numbers (from 1) in their order
+  float rule = 0; // rule: 1 "slip", 2 "taper"; 0: no sequence
+  Vec slip; // slip: slip of each entry before the next (m; one: all)
+  float critical_taper = 0; // critical_taper: degrees
 };
 
 /// Fault types (type)
@@ -194,8 +219,8 @@ public:
   /// Build from the settings read; checks input, applies defaults and
   /// computes the displacement per m of slip on a grid of nx * ny nodes
   /// with spacing cellside
-  bool build(const FaultInput& in, float cellside, int nx, int ny,
-    std::ostream& ostr);
+  bool build(const FaultInput& in, const ThrustSequenceInput& seq,
+    float cellside, int nx, int ny, std::ostream& ostr);
 
   /// Number of faults
   size_t size() const { return faults_.size(); }
@@ -206,9 +231,40 @@ public:
   /// Add the vertical displacement of all faults between timebeg and
   /// timeend (ka) to tectonics, and set throw to that increment. Faults
   /// whose accumulated slip has reached their link threshold are linked
-  /// first (reported on log)
+  /// first (reported on log). surface: the surface at timebeg (for the
+  /// thrust sequence by taper)
   bool addDisplacement(Grid& tectonics, float timebeg, float timeend,
-    Grid& throwinc, std::ostream& log);
+    Grid& throwinc, const Grid& surface, std::ostream& log);
+
+  /// Whether the thrust sequence needs the surface
+  bool sequenceByTaper() const { return seq_rule_ == 2; }
+
+  /// Slip of each fault in the last addDisplacement (m)
+  const std::vector<float>& lastSlip() const { return last_slip_; }
+
+  /// Whether the profile of fault i moves buried ground differently from
+  /// the surface (inclined shear, trishear, fault bend, detachment fold)
+  bool depthDependent(size_t i) const;
+
+  /// Spacing (m) of the depths at which the displacement below the surface
+  /// is computed
+  void setDepthStep(double step) { depth_step_ = step; }
+
+  /// Vertical displacement per m of slip of fault i at node (ix, iy), at
+  /// depth (m) below the surface: the profile with its depths less depth
+  /// and its trace moved down the dip by depth / tan(dip) (none for a
+  /// detachment fold), zero below a detachment; linear between depths
+  /// depth_step apart. False if a grid could not be built.
+  bool responseAt(size_t i, int ix, int iy, double depth, double& r);
+
+  /// Stacking: thrusts carry their hanging wall over the footwall (the
+  /// footwall columns covered are buried, see buried())
+  void setStacking(bool on) { stack_ = on; }
+
+  /// Columns overridden by the lateral motion of the last lateralSources
+  /// call that a hanging wall (or thrust sheet) now covers: the node each
+  /// lies under, -1 for the others
+  const std::vector<int>& buried() const { return buried_; }
 
   /// Whether any fault moves the columns horizontally
   bool lateral() const;
@@ -227,6 +283,9 @@ private:
   /// Hard-link fault i to its link_to fault; false on failure
   bool linkFault(size_t i);
 
+  /// Choose the fault of the thrust sequence that slips from time on
+  void updateSequence(float time, const Grid& surface, std::ostream& log);
+
   std::vector<Fault> faults_;
   std::vector<double> slip_; // Accumulated slip of each fault (m)
   std::vector<bool> linked_; // Has linked to its link_to fault
@@ -234,6 +293,30 @@ private:
   int nx_ = 0, ny_ = 0;
   float cellside_ = 0;
   Grid rx_, ry_; // Lateral motion accumulated and not yet moved (m)
+  std::vector<float> last_slip_; // Slip of the last interval (m)
+  std::vector<int> buried_; // Node an overridden column lies under, or -1
+  bool stack_ = false;
+  // Stacking: horizontal motion per m of slip of fault i of the footwall
+  // nodes that hold columns of its hanging wall (the sheet carried over
+  // the footwall moves on with it); empty: none
+  std::vector<Grid> carried_x_, carried_y_;
+  bool carried(int q) const;
+
+  // Displacement below the surface: grids every depth_step_ m per fault
+  double depth_step_ = 100;
+  std::vector<std::vector<Grid>> depth_resp_;
+  bool buildDepth(size_t i, int level);
+
+  // Thrust sequence
+  int seq_rule_ = 0; // 0 none, 1 slip, 2 taper
+  std::vector<int> seq_; // Fault indices in their order
+  std::vector<double> seq_slip_; // Slip of each entry (rule slip)
+  double seq_taper_ = 0; // Critical taper (degrees)
+  std::vector<bool> in_seq_; // Fault is in the sequence
+  int seq_pos_ = 0; // Entry under way (slip) or front (taper)
+  double seq_acc_ = 0; // Slip of the entry under way (m)
+  int seq_active_ = -1; // Fault that slips
+  std::vector<bool> seq_back_; // Fault has slipped out of sequence
 };
 
 /// Join two fault traces into one: b is put after a along the direction

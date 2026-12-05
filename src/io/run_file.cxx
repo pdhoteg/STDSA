@@ -105,6 +105,7 @@ const Names kFaultProfiles = {{"decay", 1}, {"inclined_shear", 2},
   {"trishear", 3}, {"elastic", 4}, {"fault_bend", 5},
   {"detachment_fold", 6}};
 const Names kStructOrders = {{"end", 0}, {"start", 1}};
+const Names kSequenceRules = {{"slip", 1}, {"taper", 2}};
 
 /// Geometry keys of [grid] and of map headers, with their defaults
 struct GeomKey {
@@ -413,6 +414,9 @@ private:
   bool readStructure(const Value& v);
   bool readFlexure(const Value& v);
   bool readStreamPower(const Value& v);
+  bool readHillslope(const Value& v);
+  bool readMaps(const Value& v);
+  bool readThrustSequence(const Value& v);
   bool readThermal(const Value& v);
   bool readWaveCurrents(const Value& v);
   bool readCompaction(const Value& v);
@@ -431,7 +435,8 @@ bool RunReader::read(Value root) {
   std::set<std::string> known = {"title", "output", "postprocess", "export",
     "export_every", "continue_from", "grid", "bathymetry", "sediments",
     "time", "initial_tectonics", "structure", "flexure", "thermal",
-    "stream_power", "wave_currents", "compaction", "dispersion", "growth",
+    "stream_power", "hillslope", "maps", "thrust_sequence",
+    "wave_currents", "compaction", "dispersion", "growth",
     "channel", "wave", "tectonics", "fault", "sheet_flow", "tide"};
   if (!checkKeys(root, "", known))
     return false;
@@ -542,6 +547,12 @@ bool RunReader::readRun(const Value& root) {
   if ((v = root.find("flexure")) && !readFlexure(*v))
     return false;
   if ((v = root.find("stream_power")) && !readStreamPower(*v))
+    return false;
+  if ((v = root.find("hillslope")) && !readHillslope(*v))
+    return false;
+  if ((v = root.find("maps")) && !readMaps(*v))
+    return false;
+  if ((v = root.find("thrust_sequence")) && !readThrustSequence(*v))
     return false;
   if ((v = root.find("thermal")) && !readThermal(*v))
     return false;
@@ -696,9 +707,24 @@ bool RunReader::readTime(const Value& v, bool continued) {
 
 bool RunReader::readStructure(const Value& v) {
   Value t;
-  if (!single(v, "structure", {"order", "substeps"}, t))
+  if (!single(v, "structure", {"order", "substeps", "fold_layers",
+      "fold_depth_step", "stack_thrusts"}, t))
     return false;
   const Value* x;
+  float on = 0;
+  if ((x = t.find("fold_layers"))) {
+    if (!flag(*x, "fold_layers", on))
+      return false;
+    in_.fold_layers = on != 0;
+  }
+  if ((x = t.find("fold_depth_step")) &&
+      !number(*x, "fold_depth_step", in_.fold_depth_step))
+    return false;
+  if ((x = t.find("stack_thrusts"))) {
+    if (!flag(*x, "stack_thrusts", on))
+      return false;
+    in_.stack_thrusts = on != 0;
+  }
   if ((x = t.find("order")) &&
       !choice(*x, "order", kStructOrders, in_.struct_order))
     return false;
@@ -753,7 +779,9 @@ bool RunReader::readStreamPower(const Value& v) {
   const std::vector<std::pair<const char*, float*>> keys = {
     {"erodibility", &s.k}, {"m", &s.m}, {"n", &s.n},
     {"runoff", &s.runoff}, {"transport", &s.transport},
-    {"sediment_erodibility", &s.sed_k}, {"plume_length", &s.plume_length}};
+    {"sediment_erodibility", &s.sed_k}, {"plume_length", &s.plume_length},
+    {"rain_gradient", &s.rain_gradient}, {"wind_azimuth", &s.wind_azimuth},
+    {"windward_factor", &s.windward}};
   std::set<std::string> known;
   for (const auto& kk : keys)
     known.insert(kk.first);
@@ -763,6 +791,67 @@ bool RunReader::readStreamPower(const Value& v) {
     if (const Value* x = t.find(kk.first))
       if (!number(*x, kk.first, *kk.second))
         return false;
+  return true;
+}
+
+bool RunReader::readHillslope(const Value& v) {
+  Value t;
+  if (!single(v, "hillslope", {"diffusivity", "critical_slope"}, t))
+    return false;
+  HillslopeInput& h = in_.hillslope;
+  const Value* x = t.find("diffusivity");
+  if (!x)
+    return fail(t, "[hillslope] needs diffusivity (m2/ka)");
+  if (!number(*x, "diffusivity", h.diffusivity))
+    return false;
+  if ((x = t.find("critical_slope")) &&
+      !number(*x, "critical_slope", h.critical_slope))
+    return false;
+  return true;
+}
+
+bool RunReader::readMaps(const Value& v) {
+  Value t;
+  if (!single(v, "maps", {"erosion"}, t))
+    return false;
+  const Value* x;
+  float on = 0;
+  if ((x = t.find("erosion")) && !flag(*x, "erosion", on))
+    return false;
+  in_.map_erosion = on != 0;
+  return true;
+}
+
+bool RunReader::readThrustSequence(const Value& v) {
+  Value t;
+  if (!single(v, "thrust_sequence", {"faults", "rule", "slip",
+      "critical_taper"}, t))
+    return false;
+  ThrustSequenceInput& q = in_.thrust_seq;
+  const Value* x;
+  if (!(x = t.find("faults")) || !vector(*x, "faults", q.faults))
+    return x ? false : fail(t, "[thrust_sequence] needs faults (fault "
+      "numbers in their order)");
+  if (!(x = t.find("rule")))
+    return fail(t, "[thrust_sequence] needs rule (\"slip\" or "
+      "\"taper\")");
+  if (!choice(*x, "rule", kSequenceRules, q.rule))
+    return false;
+  if (q.rule != 1 && q.rule != 2)
+    return fail(*x, "rule must be \"slip\" or \"taper\"");
+  if ((x = t.find("slip"))) {
+    if (x->isNumber()) {
+      q.slip.set_size(1);
+      q.slip(0) = toFloat(x->text);
+    }
+    else if (!vector(*x, "slip", q.slip))
+      return false;
+  }
+  if (q.rule == 1 && q.slip.empty())
+    return fail(t, "rule = \"slip\" needs slip (m)");
+  if ((x = t.find("critical_taper")) &&
+      !number(*x, "critical_taper", q.critical_taper))
+    return false;
   return true;
 }
 

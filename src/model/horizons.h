@@ -18,7 +18,8 @@ License
 
 Description
     Horizons: the surfaces written so far, followed while compaction
-    lowers them and the faults move the columns sideways
+    lowers them, the faults move the columns sideways and the fault
+    profiles fold the buried layers ([structure] fold_layers)
 
     After the last step the result gets HORIZON_SHIFT (the lowering of
     every written surface since it was written) and, with lateral motion,
@@ -27,6 +28,7 @@ Description
 
 #pragma once
 
+#include <functional>
 #include <vector>
 
 #include "process.h"
@@ -37,12 +39,17 @@ namespace stdsa {
 class Horizons {
 public:
   /// Start from the surfaces of the initial layers (written), for a run
-  /// with compaction and/or lateral motion
+  /// with compaction, lateral motion and/or folding of buried layers
   void start(const std::vector<Grid>& written, bool compaction,
-    bool lateral, const Grid& top);
+    bool lateral, bool fold, const Grid& top);
 
   /// Whether horizons are followed at all
-  bool on() const { return compaction_ || lateral_; }
+  bool on() const { return compaction_ || lateral_ || fold_; }
+
+  /// Folding: lower each horizon (not cut by erosion) by down(ix, iy,
+  /// depth), depth its depth below top (both without the tectonics)
+  void fold(const Grid& top,
+    const std::function<double(int, int, double)>& down);
 
   /// Start of a step at surface top
   void beginStep(const Grid& top);
@@ -71,6 +78,7 @@ public:
 private:
   bool compaction_ = false;
   bool lateral_ = false;
+  bool fold_ = false;
   Grid step_start_; // Surface at the start of the step
   Grid lowest_; // Lowest surface of the step so far
   std::vector<Grid> surfaces_; // Surfaces written; with lateral motion

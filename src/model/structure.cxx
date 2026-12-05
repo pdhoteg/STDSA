@@ -56,7 +56,7 @@ bool Structure::setup(const ModelInput& in, const ModelState& s,
   if (tect_on_)
     describeTectonics(in.tect, log);
 
-  if (!faults_.build(in.fault, in.cellside, nx, ny, log))
+  if (!faults_.build(in.fault, in.thrust_seq, in.cellside, nx, ny, log))
     return false;
   if (faults_.size() > 0) {
     log << "Faults: " << faults_.size() << endl;
@@ -64,6 +64,30 @@ bool Structure::setup(const ModelInput& in, const ModelState& s,
   }
   faults_on_ = faults_.active();
   lateral_ = faults_on_ && faults_.lateral();
+  fold_ = in.fold_layers;
+  stack_ = in.stack_thrusts;
+  if ((fold_ || stack_) && !faults_on_) {
+    log << "ERROR: [structure]: fold_layers and stack_thrusts need faults "
+      "([[fault]] with a slip rate)" << endl;
+    return false;
+  }
+  if (stack_ && !lateral_) {
+    log << "ERROR: [structure]: stack_thrusts needs lateral motion "
+      "(lateral = true on the thrusts)" << endl;
+    return false;
+  }
+  if (fold_ && !(in.fold_depth_step > 0)) {
+    log << "ERROR: [structure]: fold_depth_step must be above 0" << endl;
+    return false;
+  }
+  faults_.setDepthStep(in.fold_depth_step);
+  faults_.setStacking(stack_);
+  if (fold_)
+    log << "Structure: buried layers fold with the fault profiles (depth "
+      "step " << in.fold_depth_step << " m)" << endl;
+  if (stack_)
+    log << "Structure: thrusts carry their hanging wall over the footwall "
+      "(FAULT_BURIED)" << endl;
 
   float order = in.struct_order;
   float nsub = in.struct_substeps;
@@ -137,19 +161,68 @@ vector<string> Structure::parts() const {
   return names;
 }
 
+bool Structure::fold(ModelState& s, Horizons& horizons, ostream& log) {
+  const vector<float>& slip = faults_.lastSlip();
+  vector<size_t> active;
+  for (size_t i = 0; i < slip.size(); i++)
+    if (slip[i] != 0 && faults_.depthDependent(i))
+      active.push_back(i);
+  if (active.empty())
+    return true;
+  bool ok = true;
+  // Displacement of the ground at depth below node (ix, iy)
+  auto at = [&](int ix, int iy, double depth) {
+    double u = 0;
+    for (size_t i : active) {
+      double r = 0;
+      if (!faults_.responseAt(i, ix, iy, depth, r))
+        ok = false;
+      u += slip[i] * r;
+    }
+    return u;
+  };
+  int nx = (int)s.top.n_rows, ny = (int)s.top.n_cols;
+  for (int iy = 0; iy < ny; iy++)
+    for (int ix = 0; ix < nx; ix++) {
+      SedColumn& col = s.columns(ix, iy);
+      double depth = 0, utop = at(ix, iy, 0.0);
+      for (int layer = (int)col.nLayers() - 1; layer >= 1; layer--) {
+        double h = col.thickAt(layer);
+        if (h <= 0)
+          continue;
+        double ubase = at(ix, iy, depth + h);
+        double hnew = std::max(0.0, h + utop - ubase);
+        SedColumn::mult(col[layer], (float)(hnew / h));
+        depth += h;
+        utop = ubase;
+      }
+    }
+  horizons.fold(s.top, [&](int ix, int iy, double depth) {
+    return at(ix, iy, 0.0) - at(ix, iy, depth); });
+  if (!ok)
+    log << endl << "ERROR: the displacement at depth of a fault could not "
+      "be computed" << endl;
+  return ok;
+}
+
 bool Structure::run(const StepTime& t, ModelState& s, ResultFile& out,
-  ostream& log, const MoveColumns& move) {
+  ostream& log, const MoveColumns& move, Horizons& horizons) {
   const ModelInput& in = *in_;
   if (s.tectonics.empty()) { // First step: written as initial state
     s.tectonics.zeros(s.top.n_rows, s.top.n_cols);
     out.put("TECTONICS", s.tectonics);
     if (faults_on_) // Every layer has a fault throw
       out.put("FAULT_THROW", s.tectonics);
+    if (stack_)
+      out.put("FAULT_BURIED", s.tectonics);
     if (!flex_before_.empty())
       out.put("FLEX_DEFLECTION", flex_before_);
     if (!thermal_before_.empty())
       out.put("THERMAL_SUBS", thermal_before_);
   }
+  Grid surface; // Surface at the start (thrust sequence by taper)
+  if (faults_on_ && faults_.sequenceByTaper())
+    surface = s.top;
   s.top -= s.tectonics;
   Grid told = lateral_ ? s.tectonics : Grid();
   if (!updateTectonics(s.tectonics, t.begin, t.end, in.tect)) {
@@ -157,16 +230,37 @@ bool Structure::run(const StepTime& t, ModelState& s, ResultFile& out,
     return false;
   }
   if (faults_on_) {
-    if (!faults_.addDisplacement(s.tectonics, t.begin, t.end, throw_, log)) {
+    if (!faults_.addDisplacement(s.tectonics, t.begin, t.end, throw_,
+        surface, log)) {
       log << endl << "ERROR: faults failed in step " << t.step + 1 << endl;
       return false;
     }
     step_throw_ = step_throw_.empty() ? throw_ : step_throw_ + throw_;
+    if (fold_ && !fold(s, horizons, log))
+      return false;
     if (lateral_) {
       vector<int> src;
-      if (!faults_.lateralSources(src))
+      bool moved = faults_.lateralSources(src);
+      if (stack_) {
+        // Footwall columns covered by the hanging wall: their sediment is
+        // buried under the node (the sheet slides over it: it stays there)
+        if (buried_.empty())
+          buried_.zeros(size(s.top));
+        const vector<int>& under = faults_.buried();
+        int nx = (int)s.top.n_rows;
+        for (size_t q = 0; q < under.size(); q++) {
+          if (under[q] < 0)
+            continue;
+          const SedColumn& col = s.columns((int)q % nx, (int)q / nx);
+          double h = 0;
+          for (int layer = 1; layer < (int)col.nLayers(); layer++)
+            h += col.thickAt(layer);
+          buried_[under[q]] = (float)((double)buried_[under[q]] + h);
+        }
+      }
+      if (!moved)
         src.clear();
-      move(src, told);
+      move(src, told); // The buried footwall stays
     }
   }
   if (thermal_on_) { // Thermal subsidence lowers the tectonics
@@ -203,6 +297,9 @@ bool Structure::run(const StepTime& t, ModelState& s, ResultFile& out,
 void Structure::writeMaps(ResultFile& out) const {
   if (faults_on_)
     out.put("FAULT_THROW", step_throw_);
+  if (stack_)
+    out.put("FAULT_BURIED", buried_.empty() ?
+      Grid(size(step_throw_), arma::fill::zeros) : buried_);
   if (!flex_before_.empty())
     out.put("FLEX_DEFLECTION", flexure_on_ ? Grid(flex_before_ + flex_) :
       flex_before_);

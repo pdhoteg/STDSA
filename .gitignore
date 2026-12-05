@@ -6,3 +6,4 @@ __pycache__/
 examples/*/output/run.log
 examples/*/output/wheeler*
 examples/*/output/sedfault*
+examples/*/output/structure*

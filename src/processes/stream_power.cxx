@@ -21,6 +21,9 @@ Description
 
 #include "stream_power.h"
 #include "sheet_flow.h"
+#include "../core/detmath.h"
+
+#include <algorithm>
 
 namespace stdsa {
 
@@ -34,6 +37,27 @@ void erodeByStreamPower(Grid& top, ColumnGrid& columns, float cellside,
   for (arma::uword i = 0; i < top.n_elem; i++)
     if (top[i] >= sealevel)
       src[i] = (float)q;
+  if (in.rain_gradient != 0 || in.windward != 0) {
+    // Orographic rain: more with height and on slopes facing the wind
+    int nx = (int)top.n_rows, ny = (int)top.n_cols;
+    double az = in.wind_azimuth * 3.14159265358979323846 / 180.0;
+    double wx = -dm::sin(az), wy = -dm::cos(az); // Direction blown to
+    for (int iy = 0; iy < ny; iy++)
+      for (int ix = 0; ix < nx; ix++) {
+        if (src(ix, iy) == 0)
+          continue;
+        int x0 = std::max(ix - 1, 0), x1 = std::min(ix + 1, nx - 1);
+        int y0 = std::max(iy - 1, 0), y1 = std::min(iy + 1, ny - 1);
+        double sx = x1 > x0 ? ((double)top(x1, iy) - top(x0, iy)) /
+          ((x1 - x0) * (double)cellside) : 0.0;
+        double sy = y1 > y0 ? ((double)top(ix, y1) - top(ix, y0)) /
+          ((y1 - y0) * (double)cellside) : 0.0;
+        double h = (double)top(ix, iy) - sealevel;
+        double f = std::max(0.0, 1.0 + in.rain_gradient * h / 1000.0) *
+          std::max(0.0, 1.0 + in.windward * (sx * wx + sy * wy));
+        src(ix, iy) = (float)(q * f);
+      }
+  }
   ErosionLaw law;
   law.k = in.k;
   law.m = in.m;

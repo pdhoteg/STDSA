@@ -28,6 +28,20 @@ Description
 
     [structure] sets when this happens: at the end of each step after the
     transport (default) or at its start, and in how many sub-steps.
+
+    fold_layers: the faults whose profile changes with depth (inclined
+    shear, trishear, fault bend, detachment fold) move each buried layer
+    by their displacement at its depth, not by that of the surface: the
+    layers thicken or thin between their top and base, and the horizons
+    (HORIZON_SHIFT) fold with them, older layers more than the growth
+    strata above them.
+
+    stack_thrusts: with lateral motion, a thrust (reverse rake) carries
+    its hanging wall over the footwall instead of stopping it at the
+    trace; the footwall columns it covers, and those that move under it,
+    are buried: their sediment thickness (above the basement) is summed
+    in FAULT_BURIED (m, since the start of the run), the repeated section
+    under each node.
 \*---------------------------------------------------------------------------*/
 
 #pragma once
@@ -37,6 +51,7 @@ Description
 #include <string>
 #include <vector>
 
+#include "horizons.h"
 #include "model_input.h"
 #include "process.h"
 
@@ -75,13 +90,16 @@ public:
   void beginStep() { step_throw_.reset(); }
 
   /// Update s.tectonics over t. The old tectonics is removed from s.top
-  /// (the caller adds the new one). On error write a message to log and
-  /// return false.
+  /// (the caller adds the new one). Folding of buried layers lowers the
+  /// horizons. On error write a message to log and return false.
   bool run(const StepTime& t, ModelState& s, ResultFile& out,
-    std::ostream& log, const MoveColumns& move);
+    std::ostream& log, const MoveColumns& move, Horizons& horizons);
+
+  /// Whether buried layers fold
+  bool foldLayers() const { return fold_; }
 
   /// Maps written with every step after TECTONICS: FAULT_THROW,
-  /// FLEX_DEFLECTION, THERMAL_SUBS
+  /// FAULT_BURIED, FLEX_DEFLECTION, THERMAL_SUBS
   void writeMaps(ResultFile& out) const;
 
 private:
@@ -93,10 +111,16 @@ private:
   bool thermal_on_ = false;
   bool first_ = false;
   int substeps_ = 1;
+  bool fold_ = false; // fold_layers
+  bool stack_ = false; // stack_thrusts
 
   FaultSet faults_;
   Grid throw_; // Vertical displacement of the faults in a (sub-)step
   Grid step_throw_; // ... summed over the step
+  Grid buried_; // Sediment buried under thrusts since the start (m)
+
+  /// Fold the buried layers by the slip of the last interval
+  bool fold(ModelState& s, Horizons& horizons, std::ostream& log);
 
   Flexure flexure_;
   ThermalSubsidence thermal_;

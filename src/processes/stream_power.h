@@ -28,6 +28,13 @@ Description
     load settles near the entry or spreads as a plume (as in sheet flow).
     Uplifted ground (faults, folds) is thus cut into valleys and its
     debris shed to the basins.
+
+    Orographic rain: the runoff of a land node is multiplied by
+      (1 + rain_gradient * h / 1000) * (1 + windward_factor * S)
+    (each factor 0 at least), h its height above sea level (m) and S the
+    slope of the ground along the direction the wind blows to (wind from
+    wind_azimuth, degrees clockwise from north): slopes facing the wind
+    (S > 0) get more rain, slopes in their lee less.
 \*---------------------------------------------------------------------------*/
 
 #pragma once
@@ -44,6 +51,10 @@ struct StreamPowerInput {
   float transport = 1e6F; // transport: m3 per m3/s, unit slope, ka
   float sed_k = 1; // sediment_erodibility: erodibility of deposits / bedrock
   float plume_length = 2000; // plume_length (m), finest sediment
+  float rain_gradient = 0; // rain_gradient: rain increase per km of height
+  float wind_azimuth = 0; // wind_azimuth: wind from (degrees from north)
+  float windward = 0; // windward_factor: rain increase per unit of
+                      // windward slope
 };
 
 inline bool streamPowerOn(const StreamPowerInput& in) { return in.k > 0; }

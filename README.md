@@ -19,17 +19,19 @@ stratigraphy that can be cut, mapped and exported.
 | Waves | wave energy from offshore sources with refraction and dissipation; dispersion by waves |
 | Wave currents | longshore currents driven by waves breaking at an angle to the shore; drift of sediment along the coast |
 | Sheet flow | unconfined flow from source areas spreading downhill: erosion, sorted deposition, and a sediment plume where it reaches the sea |
-| Stream power | rivers fed by rain on all the land, cutting valleys into rising ground (detachment-limited incision, solved implicitly) and carrying the debris to fans, lakes and the sea |
+| Stream power | rivers fed by rain on all the land, cutting valleys into rising ground (detachment-limited incision, solved implicitly) and carrying the debris to fans, lakes and the sea; orographic rain (more with height and on slopes facing the wind) |
+| Hillslope diffusion | soil creep and slope wash moving the ground of the land downslope, linear or non-linear up to a critical slope |
 | Compaction | loss of porosity with burial depth: buried layers thin and the horizons above them sink |
 | Tectonics | vertical uplift and subsidence from maps and time curves |
-| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper; relay ramps and hard linkage of overlapping faults; cross-fault profiles (exponential decay, listric inclined shear, trishear fault-propagation folds with tip propagation, elastic dislocation, flat–ramp–flat fault-bend folds, detachment folds); lateral motion of the sediment columns (strike-slip offset, heave); structure before or after transport, in sub-steps |
+| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper; relay ramps and hard linkage of overlapping faults; cross-fault profiles (exponential decay, listric inclined shear, trishear fault-propagation folds with tip propagation, elastic dislocation, flat–ramp–flat fault-bend folds, detachment folds); lateral motion of the sediment columns (strike-slip offset, heave); folding of buried layers by the displacement at their depth; thrust sheets carried over their footwall (buried sections); thrust sequences (forward-breaking, break-back, out of sequence, critical-taper wedges); structure before or after transport, in sub-steps |
 | Flexure | isostatic response of an elastic plate (or local, Airy) to the changing load of sediment, water and, optionally, thrust sheets and folds (flexural foreland basins) |
 | Thermal subsidence | post-rift subsidence of stretched lithosphere as it cools (stretching-factor map) |
 | Sea level | any sea-level curve; runs can also go forward into the future |
 
 Runs are described in a TOML file. Results are `.grid` (text) or `.gridb`
 (binary) files with all time steps, and can be exported for ParaView (`.pvd`,
-`.vts`) and as NetCDF (`.nc`).
+`.vts`) and as NetCDF (`.nc`). Maps of the erosion of each step and of the
+exhumation since the start can be written with them.
 
 ![Atoll example](examples/10_lagoon_ring/output/summary.png)
 
@@ -177,7 +179,7 @@ own folder when the environment variable `STDSA_RUN_RELATIVE` is set.
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 35 runs, one for each classic
+[`examples/`](examples/README.md) holds 39 runs, one for each classic
 depositional setting, each with its nearest real-world analog and what to
 check:
 
@@ -187,7 +189,7 @@ check:
 | Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · strandplain · longshore spit · compacting mud delta |
 | Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas |
 | Deep water | basin-floor turbidite fan · gullied slope |
-| Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp rift · flexural sag delta · offset fan belt · listric rollover delta · blind thrust fold · footwall uplift gulf · fault-bend piggy-back basin · detachment fold growth strata · thrust range and foreland · thrust-load foredeep |
+| Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp rift · flexural sag delta · offset fan belt · listric rollover delta · blind thrust fold · footwall uplift gulf · fault-bend piggy-back basin · detachment fold growth strata · thrust range and foreland · thrust-load foredeep · orographic range rain · critical-taper wedge · trishear folded layers · thrust stack |
 | Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 
 Each folder holds the run file, its maps and curves, a note, the result and
@@ -218,13 +220,13 @@ src/
                       time loop, output
   processes/          dispersion, channels, basins, growth, waves,
                       wave currents, sheet flow, stream power,
-                      compaction,
+                      hillslope diffusion, compaction,
                       tectonics, faults, flexure and thermal
                       subsidence
   core/               sediment columns, grids, geometry, triangulation
   io/                 TOML run files, .grid/.gridb reading and writing,
                       surface import, ParaView and NetCDF export
-examples/             35 example runs and their scripts
+examples/             39 example runs and their scripts
 tests/                ctest script
 docs/
   FILE_FORMATS.md     run files, maps, results, export
