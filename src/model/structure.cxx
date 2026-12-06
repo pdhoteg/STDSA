@@ -111,6 +111,15 @@ bool Structure::setup(const ModelInput& in, const ModelState& s,
       in.flexure.mantle_density, in.flexure.water_density, nx, ny, log))
     return false;
 
+  salt_on_ = saltOn(in.salt);
+  if (salt_on_) {
+    if (!salt_.setup(in.salt, in.cellside, nx, ny, in.carried.salt_thickness,
+        in.carried.salt_roof, log))
+      return false;
+    salt_top0_ = s.tectonics.empty() ? s.top : Grid(s.top - s.tectonics);
+    salt_roof_ = salt_.overburden(Grid(size(s.top), arma::fill::zeros));
+  }
+
   // A run that continues needs the tectonics of the result it continues
   // from, to add to
   if (on() && s.tectonics.empty() && continued) {
@@ -145,7 +154,7 @@ bool Structure::setup(const ModelInput& in, const ModelState& s,
 }
 
 bool Structure::on() const {
-  return tect_on_ || faults_on_ || flexure_on_ || thermal_on_;
+  return tect_on_ || faults_on_ || flexure_on_ || thermal_on_ || salt_on_;
 }
 
 vector<string> Structure::parts() const {
@@ -154,6 +163,8 @@ vector<string> Structure::parts() const {
     names.push_back("tectonics");
   if (faults_on_)
     names.push_back(lateral_ ? "faults, with lateral motion" : "faults");
+  if (salt_on_)
+    names.push_back("salt");
   if (thermal_on_)
     names.push_back("thermal subsidence");
   if (flexure_on_)
@@ -219,6 +230,10 @@ bool Structure::run(const StepTime& t, ModelState& s, ResultFile& out,
       out.put("FLEX_DEFLECTION", flex_before_);
     if (!thermal_before_.empty())
       out.put("THERMAL_SUBS", thermal_before_);
+    if (salt_on_) {
+      out.put("SALT_THICKNESS", salt_.thickness());
+      out.put("SALT_ROOF", salt_roof_);
+    }
   }
   Grid surface; // Surface at the start (thrust sequence by taper)
   if (faults_on_ && faults_.sequenceByTaper())
@@ -263,6 +278,18 @@ bool Structure::run(const StepTime& t, ModelState& s, ResultFile& out,
       move(src, told); // The buried footwall stays
     }
   }
+  if (salt_on_) { // The salt flows: the surface moves with it
+    float sea = interpolateValue(in.sealevel_curve, t.end);
+    Grid deposit = s.top - salt_top0_;
+    Grid dz;
+    if (!salt_.step(deposit, Grid(s.top + s.tectonics), sea, t.duration, dz,
+        log, s.stability)) {
+      log << endl << "ERROR: salt failed in step " << t.step + 1 << endl;
+      return false;
+    }
+    s.tectonics += dz;
+    salt_roof_ = salt_.overburden(deposit);
+  }
   if (thermal_on_) { // Thermal subsidence lowers the tectonics
     Grid dz;
     thermal_.step(t.begin, t.end, dz);
@@ -306,6 +333,39 @@ void Structure::writeMaps(ResultFile& out) const {
   if (!thermal_before_.empty())
     out.put("THERMAL_SUBS", thermal_on_ ?
       Grid(thermal_before_ + thermal_subs_) : thermal_before_);
+  if (salt_on_) {
+    out.put("SALT_THICKNESS", salt_.thickness());
+    out.put("SALT_ROOF", salt_roof_);
+  }
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// CHECKPOINT
+
+void Structure::save(StateWriter& w) const {
+  w.tag("faults");
+  faults_.save(w);
+  w.tag("structure maps");
+  w.put(throw_);
+  w.put(step_throw_);
+  w.put(buried_);
+  w.put(flex_);
+  w.put(thermal_subs_);
+  w.tag("salt");
+  salt_.save(w);
+}
+
+void Structure::load(StateReader& r) {
+  r.tag("faults");
+  faults_.load(r);
+  r.tag("structure maps");
+  r.get(throw_);
+  r.get(step_throw_);
+  r.get(buried_);
+  r.get(flex_);
+  r.get(thermal_subs_);
+  r.tag("salt");
+  salt_.load(r);
 }
 
 } // namespace stdsa

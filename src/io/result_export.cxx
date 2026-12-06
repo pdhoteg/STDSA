@@ -17,7 +17,8 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Export of STDSA results (VTK .vts/.pvd, NetCDF)
+    Export of STDSA results (VTK .vts/.pvd, NetCDF; the reservoir and
+    mapping formats are in reservoir_export.cxx)
 \*---------------------------------------------------------------------------*/
 
 #include "result_export.h"
@@ -127,6 +128,24 @@ std::vector<Grid> erodedSurfaces(const ResultSteps& r, int last) {
   for (int k = last - 1; k >= 0; k--)
     z[k] = arma::min(at(k), z[k + 1]);
   return z;
+}
+
+/// A map of layer L as it lies at the end of step last: with lateral
+/// motion, each node holds the value written at the node the layer came
+/// from (its motion less that of the layer of step last)
+Grid movedLayer(const ResultSteps& r, const Grid& g, int L, int last) {
+  Grid out(size(g));
+  for (int iy = 0; iy < (int)g.n_cols; iy++)
+    for (int ix = 0; ix < (int)g.n_rows; ix++) {
+      double mx = (double)r.dx[L](ix, iy) - r.dx[last](ix, iy);
+      double my = (double)r.dy[L](ix, iy) - r.dy[last](ix, iy);
+      int sx = ix - (int)std::floor(mx / r.cellside + 0.5);
+      int sy = iy - (int)std::floor(my / r.cellside + 0.5);
+      sx = std::min(std::max(sx, 0), (int)g.n_rows - 1);
+      sy = std::min(std::max(sy, 0), (int)g.n_cols - 1);
+      out(ix, iy) = g(sx, sy);
+    }
+  return out;
 }
 
 /// Mean of the finite corner values of a cell
@@ -343,18 +362,7 @@ VtsGrid stateGrid(const ResultSteps& r, const NodeXY& xy, int last) {
   // node it came from (its motion less that of the layer of step last)
   bool lateral = (int)r.dx.size() > last && (int)r.dy.size() > last;
   auto moved = [&](const Grid& g, int L) {
-    Grid out(size(g));
-    for (int iy = 0; iy < (int)g.n_cols; iy++)
-      for (int ix = 0; ix < (int)g.n_rows; ix++) {
-        double mx = (double)r.dx[L](ix, iy) - r.dx[last](ix, iy);
-        double my = (double)r.dy[L](ix, iy) - r.dy[last](ix, iy);
-        int sx = ix - (int)std::floor(mx / r.cellside + 0.5);
-        int sy = iy - (int)std::floor(my / r.cellside + 0.5);
-        sx = std::min(std::max(sx, 0), (int)g.n_rows - 1);
-        sy = std::min(std::max(sy, 0), (int)g.n_cols - 1);
-        out(ix, iy) = g(sx, sy);
-      }
-    return out;
+    return movedLayer(r, g, L, last);
   };
   std::map<std::string, std::vector<float>> cellv;
   for (const auto& name : r.names) {
@@ -760,6 +768,15 @@ bool readResultSteps(const std::string& path, ResultSteps& res,
       }
       continue;
     }
+    if (key == "NET_BODY") { // [[facies]]: body rank per step, at the end
+      Volume v;
+      if (convert(mod, v)) {
+        res.net_body.clear();
+        for (size_t k = 0; k < v.n_slices; k++)
+          res.net_body.push_back(v.slice(k));
+      }
+      continue;
+    }
     if (key == "SEALEVEL") {
       if (convert(mod, val))
         res.sealevel.back() = val;
@@ -817,13 +834,40 @@ bool readResultSteps(const std::string& path, ResultSteps& res,
   return true;
 }
 
+std::vector<Grid> resultHorizons(const ResultSteps& res, int last) {
+  return erodedSurfaces(res, last);
+}
+
+Grid resultLayerMap(const ResultSteps& res, const std::string& name, int L,
+  int last) {
+  const auto& m = res.maps[L];
+  auto it = m.find(name);
+  if (it == m.end())
+    return Grid();
+  bool lateral = (int)res.dx.size() > last && (int)res.dy.size() > last;
+  if (lateral && L > 0)
+    return movedLayer(res, it->second, L, last);
+  return it->second;
+}
+
+void resultWorldXY(const ResultSteps& res, double gx, double gy, double& x,
+  double& y) {
+  const double pi = 3.14159265358979323846;
+  double rot = -res.rotation * pi / 180.0; // Clockwise rotation
+  double c = dm::cos(rot);
+  double s = dm::sin(rot);
+  x = (gx * c - gy * s) * res.cellside + res.xorigin;
+  y = (gx * s + gy * c) * res.cellside + res.yorigin;
+}
+
 bool isExportPath(const std::string& path) {
   std::string e = extensionOf(path);
-  return e == ".pvd" || e == ".vts" || e == ".nc";
+  return e == ".pvd" || e == ".vts" || e == ".nc" || e == ".grdecl" ||
+    e == ".zmap" || e == ".cps" || e == ".csv" || e == ".xyz";
 }
 
 bool exportResult(const ResultSteps& res, const std::string& outpath,
-  int every, std::string& err) {
+  int every, std::string& err, const ExportOptions& opt) {
   std::string e = extensionOf(outpath);
   if (e == ".pvd")
     return exportPvd(res, outpath, every, err);
@@ -831,20 +875,28 @@ bool exportResult(const ResultSteps& res, const std::string& outpath,
     return exportVts(res, outpath, err);
   if (e == ".nc")
     return exportNetcdf(res, outpath, err);
-  err = "export file '" + outpath + "' must end in .pvd, .vts or .nc";
+  if (e == ".grdecl")
+    return exportGrdecl(res, outpath, opt, err);
+  if (e == ".zmap" || e == ".cps")
+    return exportHorizonGrids(res, outpath, err);
+  if (e == ".csv")
+    return exportCsv(res, outpath, opt, err);
+  if (e == ".xyz")
+    return exportXyz(res, outpath, err);
+  err = "export file '" + outpath + "' must end in " + kExportNames;
   return false;
 }
 
 bool exportResultFile(const std::string& inpath, const std::string& outpath,
-  int every, std::string& err) {
+  int every, std::string& err, const ExportOptions& opt) {
   if (!isExportPath(outpath)) {
-    err = "export file '" + outpath + "' must end in .pvd, .vts or .nc";
+    err = "export file '" + outpath + "' must end in " + kExportNames;
     return false;
   }
   ResultSteps res;
   if (!readResultSteps(inpath, res, err))
     return false;
-  return exportResult(res, outpath, every, err);
+  return exportResult(res, outpath, every, err, opt);
 }
 
 } // namespace stdsa

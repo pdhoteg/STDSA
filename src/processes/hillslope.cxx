@@ -21,6 +21,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "hillslope.h"
+#include "../model/stability.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +46,7 @@ double diffusivityAt(double s, const HillslopeInput& in) {
 
 void diffuseHillslopes(Grid& top, ColumnGrid& columns, float cellside,
   float duration, float sealevel, const HillslopeInput& in, double& moved,
-  double& to_sea) {
+  double& to_sea, Stability* st) {
   int nx = (int)top.n_rows, ny = (int)top.n_cols;
   if (duration <= 0 || nx < 1 || ny < 1)
     return;
@@ -69,9 +70,17 @@ void diffuseHillslopes(Grid& top, ColumnGrid& columns, float cellside,
           kmax = std::max(kmax, diffusivityAt(s, in));
       }
     }
-  int nsub = (int)std::ceil(4.0 * kmax * duration / area);
-  nsub = std::min(std::max(nsub, 1), kMaxSubsteps);
+  double number = kmax * duration / area; // Over the whole step
+  double need = std::ceil(4.0 * number);
+  if (st != nullptr && st->diffusionNumber() > 0)
+    need = std::max(need, std::ceil(number / st->diffusionNumber()));
+  int most = st != nullptr ? st->cap(kMaxSubsteps) : kMaxSubsteps;
+  int nsub = need > most ? most : (int)need;
+  nsub = std::max(nsub, 1);
   double dt = (double)duration / nsub;
+  if (st != nullptr)
+    st->record(Scheme::Hillslope, nsub, number / nsub, 0.25, need);
+  long long limited = 0;
 
   int nsed = SedColumn::numSediments();
   int n = nx * ny;
@@ -108,6 +117,7 @@ void diffuseHillslopes(Grid& top, ColumnGrid& columns, float cellside,
         }
         double cap = lim * area;
         if (out[i] > cap && out[i] > 0) {
+          limited++;
           double f = cap / out[i];
           for (int d = 0; d < 4; d++)
             share[4 * i + d] *= f;
@@ -150,6 +160,8 @@ void diffuseHillslopes(Grid& top, ColumnGrid& columns, float cellside,
         to_sea += (double)t * area;
     }
   }
+  if (st != nullptr && limited > 0)
+    st->limited(Scheme::Hillslope, limited);
 }
 
 } // namespace stdsa

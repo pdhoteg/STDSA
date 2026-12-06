@@ -30,7 +30,7 @@ namespace stdsa {
 void erodeByStreamPower(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const StreamPowerInput& in, Grid& discharge, double& lost,
-  double& to_sea) {
+  double& to_sea, const Grid* rock_k, Stability* st) {
   const double kSecondsPerYear = 365.25 * 86400.0;
   double q = (double)in.runoff / kSecondsPerYear * cellside * cellside;
   Grid src(size(top), arma::fill::zeros);
@@ -63,10 +63,12 @@ void erodeByStreamPower(Grid& top, ColumnGrid& columns, float cellside,
   law.m = in.m;
   law.n = in.n;
   law.sed_k = in.sed_k;
+  if (rock_k != nullptr && rock_k->n_elem == top.n_elem)
+    law.rock_k = rock_k;
   Grid depth;
   moveByOverlandFlow(top, columns, cellside, timebeg, timeend, sealevel,
     diameters, src, in.transport, in.plume_length, &law, discharge, depth,
-    lost, to_sea);
+    lost, to_sea, st);
 }
 
 } // namespace stdsa

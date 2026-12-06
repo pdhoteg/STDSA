@@ -69,8 +69,12 @@ void compactColumns(Grid& top, ColumnGrid& columns, const Grid& top_start,
   std::vector<Grid>& shifts, std::vector<ByteGrid>& cut) {
   int nsed = SedColumn::numSediments();
   int nx = columns.numCols(), ny = columns.numRows();
+  // Each column on its own: its rows go to the threads
+#pragma omp parallel if ((long)nx * ny >= 4096)
+  {
   vector<double> h1, h2; // Layer thicknesses before and after, bottom up
   vector<double> b1, b2; // Height of each layer base above the basement
+#pragma omp for schedule(dynamic, 4)
   for (int iy = 0; iy < ny; iy++) {
     for (int ix = 0; ix < nx; ix++) {
       SedColumn& col = columns(ix, iy);
@@ -158,6 +162,7 @@ void compactColumns(Grid& top, ColumnGrid& columns, const Grid& top_start,
           shifts[k](ix, iy) = (float)((double)shifts[k](ix, iy) + down);
       }
     }
+  }
   }
 }
 

@@ -149,4 +149,26 @@ void Horizons::write(ResultFile& out) const {
   out.put("HORIZON_DY", shift);
 }
 
+void Horizons::save(StateWriter& w) const {
+  w.put(step_start_);
+  w.put(lowest_);
+  w.put(surfaces_);
+  w.put(shifts_);
+  w.put(cut_);
+  w.put(written_);
+  w.put(offx_);
+  w.put(offy_);
+}
+
+void Horizons::load(StateReader& r) {
+  r.get(step_start_);
+  r.get(lowest_);
+  r.get(surfaces_);
+  r.get(shifts_);
+  r.get(cut_);
+  r.get(written_);
+  r.get(offx_);
+  r.get(offy_);
+}
+
 } // namespace stdsa

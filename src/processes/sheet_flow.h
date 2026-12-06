@@ -26,6 +26,8 @@ Description
 
 namespace stdsa {
 
+class Stability; // ../model/stability.h
+
 /// Settings of the sheet flow ([[sheet_flow]]; one entry per group)
 struct SheetFlowInput {
   Vec factor; // factor: discharge (m3/s) per unit of the source map
@@ -57,7 +59,7 @@ void sheetFlowSources(const SheetFlowInput& in, float time, int nx, int ny,
 void moveBySheetFlow(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const SheetFlowInput& in, Grid& discharge, Grid& depth, double& lost,
-  double& to_sea);
+  double& to_sea, Stability* st = nullptr);
 
 /// Detachment limit of the erosion by overland flow (stream power): at
 /// most k * Q^m * S^n (m/ka; Q discharge in m3/s, S slope) is eroded,
@@ -67,6 +69,8 @@ struct ErosionLaw {
   float m = 0.5F; // Discharge exponent
   float n = 1; // Slope exponent
   float sed_k = 1; // Erodibility of deposits / that of bedrock
+  const Grid* rock_k = nullptr; // Erodibility of the bare rock at each
+                                // node / k (bedrock units); none: 1
 };
 
 /// The flow of moveBySheetFlow from the source discharge src (m3/s per
@@ -76,6 +80,6 @@ void moveByOverlandFlow(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const Grid& src, float sed_factor, float plume_length,
   const ErosionLaw* law, Grid& discharge, Grid& depth, double& lost,
-  double& to_sea);
+  double& to_sea, Stability* st = nullptr);
 
 } // namespace stdsa

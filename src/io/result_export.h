@@ -38,6 +38,22 @@ Description
     the ELEVATION. Before the first step (time step 0) the grid is the
     bathymetry with the base fractions.
 
+    Reservoir and mapping formats (reservoir_export.cxx), all of the final
+    state:
+      .grdecl  Eclipse corner-point grid (ASCII): one cell per node and
+               layer (K = 1 the youngest), pillars at the cell corners,
+               corner depths the mean of the horizon at the nodes around;
+               ACTNUM (layers of 1 cm or more), and per cell SED1.., DOMSED,
+               MEANDIAM, DEPTIME, LAYER, FACIES, NTG (net facies), NETBODY,
+               PROV1.., and PORO (Athy porosity of the deposit at its depth
+               below the final surface) when the porosity law is known
+      .zmap    ZMAP+ grids, .cps CPS-3 grids: the final surface in the file,
+               every horizon (eroded, k = 0: bathymetry) in <name>_zmap/
+               or <name>_cps/ (not for rotated grids)
+      .csv     one row per node and layer: position, top, base, thickness,
+               age and the maps of the layer
+      .xyz     the horizons as points: x y z horizon
+
     Coordinates are world coordinates (XORIGIN, YORIGIN, ROTATION clockwise
     in degrees, CELLSIDE). Values in the files are little-endian (VTK) or
     big-endian (NetCDF, as the format requires).
@@ -73,24 +89,58 @@ struct ResultSteps {
   std::vector<Grid> dx, dy; // Per step, lateral motion of the layer since
                             // it was written (HORIZON_DX, HORIZON_DY, m;
                             // empty: none)
+  std::vector<Grid> net_body; // [[facies]]: per step (from 1), rank of
+                              // the net body of its deposit at the end of
+                              // the run (NET_BODY; empty: none)
   std::vector<std::string> names; // Maps of the steps, in first-seen order
   std::vector<std::map<std::string, Grid>> maps; // Per step
 };
+
+/// Settings of the reservoir export that the result does not hold
+struct ExportOptions {
+  Vec porosity; // Surface porosity per sediment (empty: no PORO)
+  Vec decay; // Athy decay length per sediment (m; empty: constant)
+};
+
+/// Export names, for messages
+inline const char* const kExportNames =
+  ".pvd, .vts, .nc, .grdecl, .zmap, .cps, .csv or .xyz";
 
 /// Read a result file (.grid or .gridb)
 bool readResultSteps(const std::string& path, ResultSteps& res,
   std::string& err);
 
-/// Whether a file name is an export name (.pvd, .vts or .nc, any case)
+/// Whether a file name is an export name (any case)
 bool isExportPath(const std::string& path);
 
-/// Export a result to outpath (.pvd, .vts or .nc). every: with .pvd,
+/// Export a result to outpath (chosen by its extension). every: with .pvd,
 /// write every n-th time step (the last one is always written)
 bool exportResult(const ResultSteps& res, const std::string& outpath,
-  int every, std::string& err);
+  int every, std::string& err, const ExportOptions& opt = ExportOptions());
 
 /// Read a result file and export it
 bool exportResultFile(const std::string& inpath, const std::string& outpath,
-  int every, std::string& err);
+  int every, std::string& err, const ExportOptions& opt = ExportOptions());
+
+/// Surfaces 0..last as they lie at the end of step last (eroded by the
+/// later surfaces, lowered by compaction)
+std::vector<Grid> resultHorizons(const ResultSteps& res, int last);
+/// Map name of layer L as it lies at the end of step last (moved with the
+/// columns); empty when the step has no such map
+Grid resultLayerMap(const ResultSteps& res, const std::string& name, int L,
+  int last);
+/// World coordinates of grid position (gx, gy), in cells from the origin
+void resultWorldXY(const ResultSteps& res, double gx, double gy, double& x,
+  double& y);
+
+/// Reservoir and mapping formats (reservoir_export.cxx)
+bool exportGrdecl(const ResultSteps& res, const std::string& path,
+  const ExportOptions& opt, std::string& err);
+bool exportHorizonGrids(const ResultSteps& res, const std::string& path,
+  std::string& err);
+bool exportCsv(const ResultSteps& res, const std::string& path,
+  const ExportOptions& opt, std::string& err);
+bool exportXyz(const ResultSteps& res, const std::string& path,
+  std::string& err);
 
 } // namespace stdsa

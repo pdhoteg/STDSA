@@ -71,6 +71,25 @@ bool regridSurface(const std::vector<double>& x, const std::vector<double>& y,
   const std::vector<double>& z, const GridGeometry& geom, Grid& grid,
   std::ostream& ostr);
 
+/// A named line (e.g. a fault trace) in world coordinates
+struct Polyline {
+  std::string name;
+  std::vector<double> x, y;
+};
+
+/// Read lines (e.g. fault traces from an interpretation) from a text file:
+/// - CSV or text with a header line naming the columns: x (or easting,
+///   east, x_utm), y (or northing, north, y_utm) and optionally the line
+///   (name, fault, fault_name, id, line, polyline, segment, stick); the
+///   rows of one line follow each other
+/// - otherwise X Y [Z] rows (blanks, tabs, commas or semicolons), lines
+///   separated by a blank line, a line starting with > (GMT; the text
+///   after it names the line) or a row 999 999 (Petrel and IRAP lines)
+/// Lines starting with # or ! are skipped. Unnamed lines are named by
+/// their number from 1. err gets the reason of a failure.
+bool readPolylines(const std::string& path, std::vector<Polyline>& lines,
+  std::string& err);
+
 /// All three: read a file and resample it on the grid
 bool importSurface(const std::string& path, double zfactor, bool fitorigin,
   GridGeometry& geom, Grid& grid, std::ostream& ostr);

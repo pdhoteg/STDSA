@@ -34,10 +34,13 @@ Description
 
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <string>
 
+#include <vector>
 #include "../core/types.h"
+#include "toml.h"
 
 namespace stdsa {
 
@@ -55,8 +58,25 @@ struct MapFile {
 bool readMapFile(const std::string& path, MapFile& map, std::string& err);
 
 /// Read a run file into the settings of a run. On error return false and
-/// set err.
-bool readRunFile(const std::string& path, ModelInput& in, std::string& err);
+/// set err. Each of settings ("key=value", see applySetting) changes the
+/// run file as read, before it is checked.
+bool readRunFile(const std::string& path, ModelInput& in, std::string& err,
+  const std::vector<std::string>& settings = {});
+/// Change one value of a TOML table: setting is "path=value", the path a
+/// key with its tables and array elements, e.g. "output",
+/// "tide.range", "dispersion[1].factor", "time.sealevel_curve[2][2]"
+/// (elements counted from 1), the value TOML ("0.5", "'out/r.gridb'",
+/// "[1, 2]"). The key may be new in an existing table; the tables and
+/// elements on the way must exist.
+bool applySetting(toml::Value& root, const std::string& setting,
+  std::string& err);
+
+/// Hash of the run file at path as changed by settings, without [time]
+/// step_count, [checkpoint] and output (what a restart may change; the
+/// result file is checked by its bytes)
+bool runFingerprint(const std::string& path,
+  const std::vector<std::string>& settings, uint64_t& hash,
+  std::string& err);
 
 /// Folder relative paths of a run file are taken from: the folder of the
 /// file when STDSA_RUN_RELATIVE is set, else "" (the current folder)

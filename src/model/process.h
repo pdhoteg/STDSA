@@ -33,6 +33,8 @@ Description
 
 #include "../core/column_grid.h"
 #include "../io/grid_writer.h"
+#include "checkpoint.h"
+#include "stability.h"
 
 namespace stdsa {
 
@@ -52,6 +54,21 @@ struct ModelState {
   Grid turbidity; // TURBIDITY_MAP (m/ka)
   Grid sheet_discharge; // SFLOW_DISCHARGE_MAP (m3/s)
   Grid sheet_depth; // SFLOW_DEPTH_MAP (m)
+  Grid slope_failure; // SLOPE_FAILURE_MAP: deposit (> 0) or scar (< 0) of
+                      // slope failure in the step (m)
+  Grid tide_velocity; // TIDE_VELOCITY_MAP: peak tidal current (m/s)
+  Grid pelagic; // PELAGIC_MAP: pelagic rain laid down in the step (m)
+  Grid exposure; // EXPOSURE_MAP: time above the sea in the step (ka)
+  Grid karst; // KARST_MAP: thickness dissolved in the step (m)
+  Grid cement; // CEMENT_MAP: thickness cemented in the step (m)
+  Grid toc; // TOC_MAP: organic carbon of the step's deposit (wt %)
+  Grid oxygen; // OXYGEN_MAP: oxygen of the bottom water (0 to 1)
+  Grid bedrock_unit; // BEDROCK_UNIT_MAP: unit at the top of the rock
+  Grid rock_erodibility; // Stream-power erodibility factor of the bare
+                         // rock (bedrock units; not written)
+
+  Stability* stability = nullptr; // Record of the explicit schemes (none:
+                                  // not recorded)
 };
 
 /// Time span of a step, or of a sub-step
@@ -116,6 +133,11 @@ public:
 
   /// Totals of the run, written after the surface budget
   virtual void reportTotals(std::ostream& log) const {}
+
+  /// State kept from step to step, for a checkpoint (checkpoint.h); load
+  /// reads what save wrote
+  virtual void save(StateWriter& w) const {}
+  virtual void load(StateReader& r) {}
 
 private:
   std::string name_;

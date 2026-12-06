@@ -28,6 +28,7 @@ Description
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cctype>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -272,6 +273,181 @@ bool importSurface(const std::string& path, double zfactor, bool fitorigin,
   if (!fitGeometry(x, y, fitorigin, geom, ostr))
     return false;
   return regridSurface(x, y, z, geom, grid, ostr);
+}
+
+namespace {
+
+// Fields of a row: split at commas, semicolons or tabs (empty fields
+// kept) if it has any, else at blanks
+std::vector<std::string> splitFields(const std::string& line) {
+  std::vector<std::string> out;
+  bool delim = line.find_first_of(",;\t") != std::string::npos;
+  std::string cur;
+  bool any = false;
+  auto push = [&]() {
+    size_t b = cur.find_first_not_of(" \r");
+    size_t e = cur.find_last_not_of(" \r");
+    out.push_back(b == std::string::npos ? "" : cur.substr(b, e + 1 - b));
+    cur.clear();
+    any = false;
+  };
+  for (char c : line) {
+    bool sep = delim ? (c == ',' || c == ';' || c == '\t') :
+      (c == ' ' || c == '\r');
+    if (sep) {
+      if (delim || any)
+        push();
+    }
+    else {
+      cur += c;
+      any = true;
+    }
+  }
+  if (any || (delim && !cur.empty()))
+    push();
+  return out;
+}
+
+bool toDouble(const std::string& s, double& v) {
+  if (s.empty())
+    return false;
+  char* end = nullptr;
+  v = std::strtod(s.c_str(), &end);
+  return end != s.c_str() && *end == '\0';
+}
+
+std::string lowerText(std::string s) {
+  for (char& c : s)
+    c = (char)std::tolower((unsigned char)c);
+  if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+    s = s.substr(1, s.size() - 2);
+  return s;
+}
+
+std::string unquote(std::string s) {
+  if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
+    s = s.substr(1, s.size() - 2);
+  return s;
+}
+
+} // namespace
+
+bool readPolylines(const std::string& path, std::vector<Polyline>& lines,
+  std::string& err) {
+  lines.clear();
+  std::ifstream is(path);
+  if (!is) {
+    err = "cannot open '" + path + "'";
+    return false;
+  }
+  std::string line;
+  int ix = -1, iy = -1, iname = -1; // Header columns
+  bool header = false, first = true, open = false;
+  std::string name; // Of the line being read
+  auto start = [&](const std::string& n) {
+    if (open && !lines.empty() && lines.back().x.empty())
+      lines.back().name = n.empty() ? lines.back().name : n;
+    else {
+      lines.push_back(Polyline());
+      lines.back().name = n;
+    }
+    open = true;
+  };
+  int nline = 0;
+  while (std::getline(is, line)) {
+    nline++;
+    size_t b = line.find_first_not_of(" \t\r");
+    if (b == std::string::npos) { // Blank: ends a line
+      open = false;
+      continue;
+    }
+    char c0 = line[b];
+    if (c0 == '#' || c0 == '!')
+      continue;
+    if (c0 == '>') { // GMT segment header
+      std::string n = line.substr(b + 1);
+      size_t e = n.find_last_not_of(" \t\r");
+      n = e == std::string::npos ? "" : n.substr(n.find_first_not_of(" \t"),
+        e + 1 - n.find_first_not_of(" \t"));
+      open = false;
+      start(n);
+      continue;
+    }
+    std::vector<std::string> f = splitFields(line.substr(b));
+    if (first) {
+      first = false;
+      double v;
+      if (!f.empty() && !toDouble(f[0], v)) { // Header line
+        header = true;
+        for (size_t k = 0; k < f.size(); k++) {
+          std::string h = lowerText(f[k]);
+          if (ix < 0 && (h == "x" || h == "easting" || h == "east" ||
+              h == "x_utm" || h == "xcoord" || h == "x_coord"))
+            ix = (int)k;
+          else if (iy < 0 && (h == "y" || h == "northing" || h == "north" ||
+              h == "y_utm" || h == "ycoord" || h == "y_coord"))
+            iy = (int)k;
+          else if (iname < 0 && (h == "name" || h == "fault" ||
+              h == "fault_name" || h == "id" || h == "line" ||
+              h == "polyline" || h == "segment" || h == "stick"))
+            iname = (int)k;
+        }
+        if (ix < 0 || iy < 0) {
+          err = path + ": the header names no x and y columns (x or "
+            "easting, y or northing)";
+          return false;
+        }
+        continue;
+      }
+    }
+    double x, y;
+    std::string n;
+    if (header) {
+      if ((int)f.size() <= std::max(ix, iy) || !toDouble(f[ix], x) ||
+          !toDouble(f[iy], y)) {
+        err = path + ": line " + std::to_string(nline) + ": no x and y";
+        return false;
+      }
+      if (iname >= 0 && (int)f.size() > iname)
+        n = unquote(f[iname]);
+      if (!open || (iname >= 0 && n != lines.back().name)) {
+        open = false;
+        start(n);
+      }
+    }
+    else {
+      if (f.size() < 2 || !toDouble(f[0], x) || !toDouble(f[1], y)) {
+        err = path + ": line " + std::to_string(nline) + ": expected X Y "
+          "[Z] numbers";
+        return false;
+      }
+      if (x == 999.0 && y == 999.0) { // Petrel and IRAP line separator
+        open = false;
+        continue;
+      }
+      if (!open)
+        start("");
+    }
+    Polyline& p = lines.back();
+    if (!p.x.empty() && p.x.back() == x && p.y.back() == y)
+      continue; // Repeated point
+    p.x.push_back(x);
+    p.y.push_back(y);
+  }
+  // Drop empty lines; number the unnamed ones
+  std::vector<Polyline> kept;
+  for (Polyline& p : lines)
+    if (!p.x.empty())
+      kept.push_back(std::move(p));
+  for (size_t i = 0; i < kept.size(); i++)
+    if (kept[i].name.empty())
+      kept[i].name = std::to_string(i + 1);
+  lines.swap(kept);
+  if (lines.empty()) {
+    err = path + ": no lines found";
+    return false;
+  }
+  return true;
 }
 
 } // namespace stdsa

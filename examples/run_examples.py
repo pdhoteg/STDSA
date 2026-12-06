@@ -5,7 +5,8 @@
 
 The program is build/STDSA (build/Release/STDSA.exe on Windows), or the one
 named by the environment variable STDSA. Each run's log goes to
-examples/<name>/output/run.log.
+examples/<name>/output/run.log. An example with an ensemble.toml runs its
+ensemble (STDSA --ensemble).
 """
 
 from __future__ import annotations
@@ -37,7 +38,10 @@ def run(name):
     os.makedirs(out, exist_ok=True)
     t0 = time.monotonic()
     with open(os.path.join(out, 'run.log'), 'w') as log:
-        rc = subprocess.call([PROGRAM, f'examples/{name}/run.toml'], cwd=ROOT,
+        ens = os.path.join(HERE, name, 'ensemble.toml')
+        args = ['--ensemble', f'examples/{name}/ensemble.toml'] \
+            if os.path.exists(ens) else [f'examples/{name}/run.toml']
+        rc = subprocess.call([PROGRAM] + args, cwd=ROOT,
                              stdout=log, stderr=subprocess.STDOUT)
     status = 'ok' if rc == 0 else f'FAILED ({rc})'
     print(f'{name:28s} {status}  {time.monotonic() - t0:6.0f} s', flush=True)

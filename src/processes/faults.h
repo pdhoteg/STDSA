@@ -127,6 +127,7 @@ Description
 #include <iostream>
 #include <vector>
 #include "../core/types.h"
+#include "../model/checkpoint.h"
 
 namespace stdsa {
 
@@ -278,6 +279,10 @@ public:
   void print(std::ostream& ostr) const;
 
   const Fault& operator[](size_t i) const { return faults_[i]; }
+
+  /// State kept from step to step, for a checkpoint (checkpoint.h)
+  void save(StateWriter& w) const;
+  void load(StateReader& r);
 
 private:
   /// Hard-link fault i to its link_to fault; false on failure

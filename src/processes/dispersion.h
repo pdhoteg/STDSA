@@ -26,6 +26,8 @@ Description
 
 namespace stdsa {
 
+class Stability; // ../model/stability.h
+
 /// Settings of the dispersion ([[dispersion]]; one entry per group)
 struct DispersionInput {
   Vec factor; // factor: diffusion coefficient
@@ -40,7 +42,8 @@ bool disperseSediment(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const DispersionInput& in); // dispersion settings
+  const DispersionInput& in, // dispersion settings
+  Stability* st = nullptr); // increments and their record (none: as before)
 
 /// Move sediments according to wave energy
 bool disperseByWaves(Grid& top, // top (updated)
@@ -48,7 +51,8 @@ bool disperseByWaves(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const float wave_sed_factor, // factor
-  const Grid& wave_energy_map); // wave energy map
+  const Grid& wave_energy_map, // wave energy map
+  Stability* st = nullptr); // increments and their record
 
 /// Process a single increment of sediment movement
 bool dispersionIncrement(Grid& topused, // top (updated)

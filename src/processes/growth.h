@@ -24,7 +24,12 @@ Description
 
 #include "../core/column_grid.h"
 
+#include <string>
+#include <vector>
+
 namespace stdsa {
+
+class Stability; // ../model/stability.h
 
 /// Settings of the growth ([[growth]]; one entry per group)
 struct GrowthInput {
@@ -35,7 +40,18 @@ struct GrowthInput {
   CurveList time_curve; // time_curve: factor vs time
   CurveList energy_curve; // energy_curve: factor vs wave energy
   CurveList clarity_curve; // clarity_curve: factor vs turbidity
+  std::vector<std::string> factory; // factory: preset of each group ("")
 };
+
+/// Curves of a carbonate factory preset (growthFactory): "tropical"
+/// (photozoan, light-dependent: Bosscher & Schlager light saturation, best
+/// in the top 20 m, very sensitive to turbid water), "cool_water"
+/// (heterozoan, light-independent: across the shelf to about 200 m, less
+/// sensitive to turbidity) or "mud_mound" (microbial micrite: below the
+/// agitated water, 20 to 300 m, sensitive to turbidity). level (factor vs
+/// elevation above sea level) and clarity (factor vs turbidity, m/ka) are
+/// set only where they are empty. Returns false for an unknown name.
+bool growthFactory(const std::string& name, Curve& level, Curve& clarity);
 
 /// Grow or accumulate sediments in situ
 bool growSediment(Grid& top, // top (updated)
@@ -44,7 +60,8 @@ bool growSediment(Grid& top, // top (updated)
   const Curve& time_sealevel_curve, // sea level curve
   const GrowthInput& in, // growth keywords
   const Grid& energy_map, // wave energy (empty: no effect)
-  const Grid& turbidity_map); // turbidity (empty: no effect)
+  const Grid& turbidity_map, // turbidity (empty: no effect)
+  Stability* st = nullptr); // increments and their record
 
 /// Whether any active group has a clarity curve
 bool growthUsesClarity(const GrowthInput& in);

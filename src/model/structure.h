@@ -25,6 +25,8 @@ Description
     fault displacement (the columns move sideways where faults have a
     strike-slip or heave part), then the thermal subsidence, then the
     flexure of the plate under the load change since the start of the run.
+    Salt flow ([salt]) runs after the faults, before the thermal
+    subsidence.
 
     [structure] sets when this happens: at the end of each step after the
     transport (default) or at its start, and in how many sub-steps.
@@ -99,8 +101,12 @@ public:
   bool foldLayers() const { return fold_; }
 
   /// Maps written with every step after TECTONICS: FAULT_THROW,
-  /// FAULT_BURIED, FLEX_DEFLECTION, THERMAL_SUBS
+  /// FAULT_BURIED, FLEX_DEFLECTION, THERMAL_SUBS, SALT_THICKNESS, SALT_ROOF
   void writeMaps(ResultFile& out) const;
+
+  /// State kept from step to step, for a checkpoint (checkpoint.h)
+  void save(StateWriter& w) const;
+  void load(StateReader& r);
 
 private:
   const ModelInput* in_ = nullptr;
@@ -109,6 +115,7 @@ private:
   bool lateral_ = false; // Faults move the columns sideways
   bool flexure_on_ = false;
   bool thermal_on_ = false;
+  bool salt_on_ = false;
   bool first_ = false;
   int substeps_ = 1;
   bool fold_ = false; // fold_layers
@@ -131,6 +138,10 @@ private:
   Grid flex_before_; // FLEX_DEFLECTION before this run (empty: not written)
   Grid thermal_subs_; // Thermal subsidence since the start of the run
   Grid thermal_before_; // THERMAL_SUBS before this run (empty: not written)
+
+  SaltFlow salt_;
+  Grid salt_top0_; // Initial surface without the tectonics
+  Grid salt_roof_; // Overburden on the salt after the last run (m)
 };
 
 } // namespace stdsa

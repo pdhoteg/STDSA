@@ -1343,4 +1343,78 @@ void FaultSet::print(std::ostream& ostr) const {
   }
 }
 
+////////////////////////////////////////////////////////////////////////////////
+// CHECKPOINT
+
+void FaultSet::save(StateWriter& w) const {
+  // What changes as the faults slip: linked traces and their response, the
+  // tip of blind faults, the rates of absorbed faults
+  w.put((uint64_t)faults_.size());
+  for (const Fault& f : faults_) {
+    w.put(f.trace);
+    w.put(f.factor);
+    w.put(f.length);
+    w.put(f.response);
+    w.put(f.ux);
+    w.put(f.uy);
+    w.put(f.side);
+    w.put(f.tip);
+  }
+  w.put(slip_);
+  w.put(linked_);
+  w.put(absorbed_);
+  w.put(rx_);
+  w.put(ry_);
+  w.put(last_slip_);
+  w.put(buried_);
+  w.put(carried_x_);
+  w.put(carried_y_);
+  w.put(seq_);
+  w.put(seq_slip_);
+  w.put(in_seq_);
+  w.put(seq_pos_);
+  w.put(seq_acc_);
+  w.put(seq_active_);
+  w.put(seq_back_);
+}
+
+void FaultSet::load(StateReader& r) {
+  uint64_t n = 0;
+  r.get(n);
+  if (r.ok() && n != faults_.size()) {
+    r.fail("the checkpoint has " + std::to_string(n) + " faults, the run " +
+      std::to_string(faults_.size()));
+    return;
+  }
+  for (Fault& f : faults_) {
+    r.get(f.trace);
+    r.get(f.factor);
+    r.get(f.length);
+    r.get(f.response);
+    r.get(f.ux);
+    r.get(f.uy);
+    r.get(f.side);
+    r.get(f.tip);
+  }
+  r.get(slip_);
+  r.get(linked_);
+  r.get(absorbed_);
+  r.get(rx_);
+  r.get(ry_);
+  r.get(last_slip_);
+  r.get(buried_);
+  r.get(carried_x_);
+  r.get(carried_y_);
+  r.get(seq_);
+  r.get(seq_slip_);
+  r.get(in_seq_);
+  r.get(seq_pos_);
+  r.get(seq_acc_);
+  r.get(seq_active_);
+  r.get(seq_back_);
+  // Displacement below the surface: made again as needed
+  for (std::vector<Grid>& lv : depth_resp_)
+    lv.clear();
+}
+
 } // namespace stdsa

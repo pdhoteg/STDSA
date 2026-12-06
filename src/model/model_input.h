@@ -32,6 +32,8 @@ Description
 
 #include "../core/types.h"
 #include "../processes/channels.h"
+#include "../processes/backstrip.h"
+#include "../processes/bedrock.h"
 #include "../processes/compaction.h"
 #include "../processes/dispersion.h"
 #include "../processes/faults.h"
@@ -39,10 +41,23 @@ Description
 #include "../processes/hillslope.h"
 #include "../processes/isostasy.h"
 #include "../processes/sheet_flow.h"
+#include "../processes/slope_failure.h"
+#include "../processes/karst.h"
+#include "../processes/cementation.h"
+#include "../processes/pelagic.h"
+#include "../processes/organic.h"
+#include "../processes/salt.h"
+#include "../processes/tides.h"
 #include "../processes/stream_power.h"
 #include "../processes/tectonics.h"
 #include "../processes/wave_currents.h"
 #include "../processes/waves.h"
+#include "checkpoint.h"
+#include "stability.h"
+#include "facies.h"
+#include "provenance.h"
+#include "sequence.h"
+#include "synthetic.h"
 
 namespace stdsa {
 
@@ -53,12 +68,6 @@ struct BathymetryImport {
   int nx = 0; // Nodes west-east (0: from the extent of the data)
   int ny = 0; // Nodes south-north
   bool fit_origin = true; // Origin from the data ([grid] gives none)
-};
-
-/// Tides: read, the process is not implemented yet
-struct TideInput {
-  Vec factor;
-  CurveList time_curve;
 };
 
 /// Maps of the last step of a result a run continues from, carried on
@@ -75,6 +84,8 @@ struct CarriedMaps {
   Grid fault_throw; // FAULT_THROW
   Grid flexure; // FLEX_DEFLECTION
   Grid thermal; // THERMAL_SUBS
+  Grid salt_thickness; // SALT_THICKNESS
+  Grid salt_roof; // SALT_ROOF
 };
 
 /// All settings of a run
@@ -98,6 +109,8 @@ struct ModelInput {
   Grid top; // Surface: the bathymetry, then the last surface read
   Grid tectonics; // Uplift of the initial state (m)
   BathymetryImport bathymetry_import;
+  // Maps and fault traces imported from points and lines (for the log)
+  std::vector<std::string> import_notes;
   Vec sed_diameters; // mm, one per sediment
   std::vector<Grid> base_fractions; // Per sediment; 1 x 1: one value
 
@@ -133,9 +146,25 @@ struct ModelInput {
   SheetFlowInput sflow;
   StreamPowerInput stream;
   HillslopeInput hillslope;
+  SlopeFailureInput slope_failure;
+  KarstInput karst;
+  CementationInput cementation;
+  PelagicInput pelagic;
+  OrganicInput organic;
   CompactionInput compaction;
+  BackstripInput backstrip;
+  SyntheticInput synthetic; // [synthetic], [[seismic]], [[well]]
+  ProvenanceInput provenance; // [provenance]
+  FaciesInput facies; // [[facies]]
+  CheckpointInput checkpoint; // [checkpoint]
+  StabilityInput stability; // [stability]
+  std::string budget_file; // [budget] file: grain-class budget per step
+  SequenceInput sequence; // [sequence]: shoreline trajectory, systems tracts
+                           // and process (CSV; empty: none)
+  BedrockUnitInput bedrock;
   FlexureInput flexure;
   ThermalInput thermal;
+  SaltInput salt;
   TideInput tide;
 
   // Filled while the initial state is built

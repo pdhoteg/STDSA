@@ -38,6 +38,8 @@ Description
 
 namespace stdsa {
 
+class Stability; // ../model/stability.h
+
 struct HillslopeInput {
   float diffusivity = 0; // diffusivity (m2/ka); 0: off
   float critical_slope = 0; // critical_slope (m/m); 0: linear creep
@@ -52,6 +54,6 @@ inline bool hillslopeOn(const HillslopeInput& in) {
 /// moved in all
 void diffuseHillslopes(Grid& top, ColumnGrid& columns, float cellside,
   float duration, float sealevel, const HillslopeInput& in, double& moved,
-  double& to_sea);
+  double& to_sea, Stability* st = nullptr);
 
 } // namespace stdsa

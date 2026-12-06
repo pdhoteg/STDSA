@@ -43,6 +43,8 @@ Description
 
 namespace stdsa {
 
+class Stability; // ../model/stability.h
+
 struct StreamPowerInput {
   float k = 0; // erodibility: erodibility (m/ka per (m3/s)^m); 0: off
   float m = 0.5F; // m: discharge exponent
@@ -66,6 +68,6 @@ inline bool streamPowerOn(const StreamPowerInput& in) { return in.k > 0; }
 void erodeByStreamPower(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const StreamPowerInput& in, Grid& discharge, double& lost,
-  double& to_sea);
+  double& to_sea, const Grid* rock_k = nullptr, Stability* st = nullptr);
 
 } // namespace stdsa

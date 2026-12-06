@@ -28,6 +28,12 @@ Description
 
     Equivalent thickness: thickness divided by transportability, summed over
     the sediment types (easily transported sediment counts less).
+
+    Groups (provenance): with a group size g > 1 the sediment types come in
+    groups of g copies of one grain class (type k g + t is class k from
+    source t). The copies of a class have the same transportability and
+    are treated as one: removal, deposition and the mean transportability
+    work on the class and split it among the copies in proportion.
 \*---------------------------------------------------------------------------*/
 
 #pragma once
@@ -50,8 +56,17 @@ public:
   static void resetSediments();
 
   /// Set the number of sediment types (once per run); transportabilities
-  /// default to 100 * 2^is
+  /// default to 100 * 2^(is / group size)
   static void setNumSediments(int nsed);
+
+  /// Copies of each grain class (provenance); set before setNumSediments
+  static void setGroupSize(int ngroup);
+
+  /// Copies of each grain class (1 without provenance)
+  static int groupSize() { return (int)ngroup_; }
+
+  /// Number of grain classes (numSediments() / groupSize())
+  static int numClasses() { return (int)(nsed_ / ngroup_); }
 
   /// Set transportabilities from grain diameters
   static void setSedTransFromDiam(const Vec& diam);
@@ -71,6 +86,13 @@ public:
   /// Multiply all transportabilities by factor (channels scale them during
   /// a channel advance and scale them back with 1 / factor)
   static void scaleTrans(float factor);
+
+  /// All transportabilities (scaleTrans and back need not give the same
+  /// values: a checkpoint keeps them as they are)
+  static const std::vector<float>& transportabilities() { return trans_; }
+  static void setTransportabilities(const std::vector<float>& t) {
+    trans_ = t;
+  }
 
   ////////////////////////////// Layers //////////////////////////////////
 
@@ -214,9 +236,17 @@ private:
   bool isEmptyLayer(int layer) const;
 
   /// Sort order of the sediment types by increasing transportability
+  /// (with groups: of the grain classes)
   static void makeIord();
 
+  // The same with groups of copies of a class (group size above 1)
+  float removeGroups(float* load, float& equiv);
+  float depositGroups(float* load, float& equiv, float deposmax);
+  float depositThicknessGroups(float* load, float& thickness);
+  static float transMeanGroups(const float* sed);
+
   static unsigned int nsed_; // Number of sediment types
+  static unsigned int ngroup_; // Copies of each grain class
   static std::vector<float> trans_; // Transportabilities
   static std::vector<int> iord_; // Types by increasing transportability
 

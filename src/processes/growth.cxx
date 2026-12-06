@@ -22,7 +22,9 @@ Description
 
 #include "growth.h"
 #include "../core/grid_ops.h"
+#include "../model/stability.h"
 
+#include <cmath>
 #include <iostream>
 
 using namespace std;
@@ -36,7 +38,8 @@ bool growSediment(Grid& top, // top (updated)
   const Curve& time_sealevel_curve, // sea level curve
   const GrowthInput& in, // growth settings
   const Grid& energy_map, // wave energy (empty: no effect)
-  const Grid& turbidity_map) { // turbidity (empty: no effect)
+  const Grid& turbidity_map, // turbidity (empty: no effect)
+  Stability* st) { // increments and their record
 
   float duration = timeend - timebeg;
   float timeavg = (timebeg + timeend) / 2.0F;
@@ -62,6 +65,7 @@ bool growSediment(Grid& top, // top (updated)
   vector<float> load = SedColumn::emptyLoad();
 
   int nsteps = 100;
+  double need = nsteps; // Increments wanted
   float topmin = top.min();
   float topmax = top.max();
 
@@ -73,12 +77,16 @@ bool growSediment(Grid& top, // top (updated)
     int ncells = max(nx, ny);
     float searate = maxCurveRate(time_sealevel_curve);
     nsteps = (int)(ncells * searate * duration / toprange * 2);
+    need = std::floor((double)ncells * searate * duration / toprange * 2);
   }
   // Limit nsteps
+  int most = st != nullptr ? st->cap(1000) : 1000;
   if (nsteps < 1)
     nsteps = 1;
-  if (nsteps > 1000)
-    nsteps = 1000;
+  if (nsteps > most)
+    nsteps = most;
+  if (st != nullptr)
+    st->record(Scheme::Growth, nsteps, 0, 0, need);
 
   for (int inct = 0; inct < nsteps; inct++) {
 
@@ -123,6 +131,38 @@ bool growSediment(Grid& top, // top (updated)
   return true;
 }
 
+bool growthFactory(const std::string& name, Curve& level, Curve& clarity) {
+  struct Preset {
+    const char* name;
+    std::vector<Point> level, clarity;
+  };
+  static const Preset presets[] = {
+    // Light saturation tanh(10 exp(-0.08 depth)) (Bosscher & Schlager 1992)
+    {"tropical",
+      {{-120, 0}, {-100, 0.003F}, {-80, 0.017F}, {-60, 0.082F}, {-50, 0.181F},
+       {-40, 0.387F}, {-30, 0.72F}, {-20, 0.965F}, {-10, 1}, {-1, 1},
+       {0, 0}},
+      {{0, 1}, {0.02F, 0.7F}, {0.1F, 0.2F}, {0.3F, 0}}},
+    {"cool_water",
+      {{-250, 0}, {-150, 0.4F}, {-80, 0.9F}, {-40, 1}, {-15, 1},
+       {-5, 0.5F}, {0, 0}},
+      {{0, 1}, {0.1F, 0.8F}, {0.5F, 0.3F}, {1.5F, 0}}},
+    {"mud_mound",
+      {{-300, 0}, {-200, 0.5F}, {-120, 1}, {-50, 1}, {-20, 0.3F},
+       {-10, 0}, {0, 0}},
+      {{0, 1}, {0.05F, 0.6F}, {0.2F, 0.2F}, {0.5F, 0}}},
+  };
+  for (const Preset& p : presets)
+    if (name == p.name) {
+      if (level.empty())
+        level = p.level;
+      if (clarity.empty())
+        clarity = p.clarity;
+      return true;
+    }
+  return false;
+}
+
 bool growthUsesClarity(const GrowthInput& in) {
   for (size_t ig = 0; ig < in.factor.n_elem; ig++)
     if (in.factor(ig) != 0 && ig < in.clarity_curve.size() &&
@@ -135,10 +175,12 @@ void clasticThickness(const ColumnGrid& columns, const GrowthInput& in,
   Grid& thick) {
   int nsed = SedColumn::numSediments();
   vector<bool> grown(nsed, false);
+  int g = SedColumn::groupSize(); // All copies of a grown class
   for (size_t ig = 0; ig < in.sed_id.n_elem; ig++) {
     int id1 = (int)(in.sed_id[ig] + 0.5F) - 1;
     if (id1 >= 0 && id1 < nsed)
-      grown[id1] = true;
+      for (int t = 0; t < g; t++)
+        grown[id1 / g * g + t] = true;
   }
   int nx = columns.numCols();
   int ny = columns.numRows();

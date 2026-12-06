@@ -22,8 +22,11 @@ Description
 
 #include "dispersion.h"
 #include "../core/grid_ops.h"
+#include "../model/stability.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <iostream>
 
 using namespace std;
@@ -57,13 +60,60 @@ void countNodeTypes(const Grid& top,
 namespace {
 
 constexpr float kSlopeCoeff = 100.0F; // Slope coefficient
+/// Explicit limit of the diffusion number of the five-point scheme
+constexpr double kExplicitLimit = 0.25;
 
 /// Number of time increments that keeps the explicit scheme stable for the
-/// largest dispersion coefficient (at least 5)
+/// largest dispersion coefficient: a diffusion number of at most 1/4 per
+/// increment (rounded up), at least 5
 int stableIncrements(float duration, float max_coeff, float cellside) {
-  int nsteps = (int)(4 * duration * kSlopeCoeff * SedColumn::maxTrans() *
-    max_coeff / (cellside * cellside));
+  float r4 = 4 * duration * kSlopeCoeff * SedColumn::maxTrans() *
+    max_coeff / (cellside * cellside);
+  float n = std::ceil(r4);
+  if (!(n < 1.0e8F)) // Also a non-number
+    return n > 0 ? 100000000 : 5;
+  int nsteps = (int)n;
   return nsteps < 5 ? 5 : nsteps;
+}
+
+/// Increments with a largest diffusion number of an increment set by
+/// [stability] (never fewer than stableIncrements)
+int increments(float duration, float max_coeff, float cellside,
+  const Stability* st) {
+  int nsteps = stableIncrements(duration, max_coeff, cellside);
+  if (st == nullptr || !(st->diffusionNumber() > 0))
+    return nsteps;
+  double r = (double)duration * kSlopeCoeff * SedColumn::maxTrans() *
+    max_coeff / ((double)cellside * cellside);
+  double need = std::ceil(r / st->diffusionNumber());
+  return need > nsteps ? (need > 1.0e8 ? 100000000 : (int)need) : nsteps;
+}
+
+/// Ties between neighbours (along x and y) that one increment turned the
+/// other way round by more than 1 cm
+void countReversals(const Grid& before, const Grid& after, Stability* st) {
+  const double kTurn = 0.01; // m
+  long long ties = 0, reversed = 0;
+  double worst = 0;
+  int nx = (int)before.n_rows, ny = (int)before.n_cols;
+  auto tie = [&](int i, int j) {
+    double d0 = (double)before[i] - before[j];
+    double d1 = (double)after[i] - after[j];
+    ties++;
+    if (d0 * d1 < 0 && std::fabs(d1) > kTurn) {
+      reversed++;
+      worst = std::max(worst, std::fabs(d1));
+    }
+  };
+  for (int y = 0; y < ny; y++)
+    for (int x = 0; x < nx; x++) {
+      int i = x + y * nx;
+      if (x + 1 < nx)
+        tie(i, i + 1);
+      if (y + 1 < ny)
+        tie(i, i + nx);
+    }
+  st->reversals(ties, reversed, worst);
 }
 
 /// Add a layer of its own for the sediment moved here, so that it stays
@@ -83,7 +133,8 @@ bool disperseSediment(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const Curve& time_sealevel_curve, // sea level curve
-  const DispersionInput& in) { // dispersion keywords
+  const DispersionInput& in, // dispersion keywords
+  Stability* st) { // increments and their record (none: as before)
 
   // Check
   size_t numgroups = in.factor.size();
@@ -115,7 +166,7 @@ bool disperseSediment(Grid& top, // top (updated)
     factors[igroup] = in.factor(igroup) * interpolateValue(in.time_curve[igroup], time, 1.0F);
     max_disp_sum += factors[igroup] * max_disp_level * max_disp_map;
   }
-  int nsteps = stableIncrements(duration, max_disp_sum, cellside);
+  int nsteps = increments(duration, max_disp_sum, cellside, st);
 
   // Coefficient from geometry and time, to be multiplied by coefficient from data
   float coeff = duration * kSlopeCoeff / (cellside * cellside * nsteps);
@@ -153,7 +204,8 @@ bool disperseSediment(Grid& top, // top (updated)
   }
 
   Grid topnew = top; // New top
-  Grid coeffs_map;
+  Grid coeffs_map, before;
+  double number = 0; // Largest diffusion number of an increment
   for (int inct = 0; inct < nsteps; inct++) {
     // Sea level in the middle of this increment
     float sealevelused = sealevel_start +
@@ -170,8 +222,18 @@ bool disperseSediment(Grid& top, // top (updated)
       }
     }
 
+    if (st != nullptr) {
+      if (inct == 0 || !all_fixed)
+        number = std::max(number, (double)coeff * coeffs_map.max() *
+          SedColumn::maxTrans());
+      before = topnew;
+    }
     dispersionIncrement(topnew, columns, coeffs_map, coeff);
+    if (st != nullptr)
+      countReversals(before, topnew, st);
   }
+  if (st != nullptr)
+    st->record(Scheme::Dispersion, nsteps, number, kExplicitLimit, 0);
 
   columns.removeTopLayer(); // Remove the previously added working top
   topnew -= top;
@@ -187,14 +249,15 @@ bool disperseByWaves(Grid& top, // top (updated)
   const float cellside, // cell side in m
   const float timebeg, const float timeend, // times in ka
   const float wave_sed_factor, // factor
-  const Grid& wave_energy_map) { // wave energy map
+  const Grid& wave_energy_map, // wave energy map
+  Stability* st) { // increments and their record
 
   if (wave_energy_map.empty())
     return false;
 
   float duration = timeend - timebeg;
-  int nsteps = stableIncrements(duration,
-    wave_energy_map.max() * wave_sed_factor, cellside);
+  int nsteps = increments(duration,
+    wave_energy_map.max() * wave_sed_factor, cellside, st);
   float coeff = duration * kSlopeCoeff / (cellside * cellside * nsteps);
 
   addDispersionLayers(columns);
@@ -202,6 +265,10 @@ bool disperseByWaves(Grid& top, // top (updated)
   Grid topnew = wave_energy_map;
   for (int inct = 0; inct < nsteps; inct++)
     dispersionIncrement(topnew, columns, wave_energy_map, coeff * wave_sed_factor);
+  if (st != nullptr)
+    st->record(Scheme::WaveDispersion, nsteps, (double)coeff *
+      wave_sed_factor * wave_energy_map.max() * SedColumn::maxTrans(),
+      kExplicitLimit, 0);
 
   columns.removeTopLayer(); // Remove the working top layer
   topnew -= wave_energy_map;
@@ -219,7 +286,10 @@ struct IncrementWork {
   IntGrid pending_out; // Outflows of each node not processed yet
   vector<Node> nodestodo; // Nodes processed in this round
   vector<Node> nodesnext; // Nodes processed in the next round
-  vector<float> load; // Thickness of each sediment eroded at a node
+  vector<float> load; // Thickness of each sediment eroded at each node
+                      // of a round
+  vector<float> diff; // Level differences of each node of a round (4)
+  vector<float> equiv; // Equivalent to send through each tie (4)
   vector<float> partialload; // Part of load sent through one tie
 };
 
@@ -249,16 +319,11 @@ bool dispersionIncrement(Grid& topused, // top (updated)
   w.topnew = topused;
   w.pending_in.set_size(size(topused));
   w.pending_out.set_size(size(topused));
-  w.load.resize(SedColumn::numSediments());
   w.partialload.resize(SedColumn::numSediments());
   Grid& topnew = w.topnew;
   IntGrid& pending_in = w.pending_in;
   IntGrid& pending_out = w.pending_out;
-  float* load = w.load.data();
   float* partialload = w.partialload.data();
-
-  float diff4[4] = { 0,0,0,0 }; // Level difference relative to central node
-  float equiv4[4] = { 0,0,0,0 }; // Equivalent to distribute (0 or negative)
 
   // X Y coordinate differences of neighbors
   const int ixdif[4] = {-1, 0, 1, 0};
@@ -267,16 +332,32 @@ bool dispersionIncrement(Grid& topused, // top (updated)
   // Nodes with outflows and no inflows start
   countNodeTypes(topused, pending_in, pending_out, w.nodestodo);
 
+  // A node of a round has all its inflows done in earlier rounds, and
+  // sends only to nodes of later rounds: the nodes of a round erode their
+  // own columns at the same time; their loads then go to the neighbours
+  // in the order of the round, which keeps the result bytes the same
+  int nsed = SedColumn::numSediments();
   int round = 0;
   while (!w.nodestodo.empty()) { // One round of nodes
     w.nodesnext.clear();
-    for (const Node& id : w.nodestodo) {
-      int ix = id.x;
-      int iy = id.y;
+    long n = (long)w.nodestodo.size();
+    w.load.resize((size_t)n * nsed);
+    w.diff.resize((size_t)n * 4);
+    w.equiv.resize((size_t)n * 4);
+    float* loads = w.load.data();
+    float* diffs = w.diff.data();
+    float* equivs = w.equiv.data();
+    const Node* todo = w.nodestodo.data();
+#pragma omp parallel for schedule(static) if (n >= 256)
+    for (long k = 0; k < n; k++) {
+      int ix = todo[k].x;
+      int iy = todo[k].y;
       float coeff_center = 1.0F;
       if (!coeffs_map.empty())
         coeff_center = coeffs_map(ix, iy);
       // Equivalent to send through each outflow tie (all inflows are in)
+      float* diff4 = diffs + 4 * k;
+      float* equiv4 = equivs + 4 * k;
       getAdjacentDelt4(topused, ix, iy, diff4);
       for (int it = 0; it < 4; it++) {
         if (diff4[it] < 0) // Outflows only
@@ -286,9 +367,18 @@ bool dispersionIncrement(Grid& topused, // top (updated)
       }
       float equivtot = sum4(equiv4);
       // Erode
+      float* load = loads + (size_t)k * nsed;
       SedColumn::fill(load);
       if (equivtot < 0)
         topnew(ix, iy) += columns(ix, iy).erode(load, -equivtot, true);
+    }
+    for (long k = 0; k < n; k++) {
+      int ix = todo[k].x;
+      int iy = todo[k].y;
+      const float* diff4 = diffs + 4 * k;
+      const float* equiv4 = equivs + 4 * k;
+      const float* load = loads + (size_t)k * nsed;
+      float equivtot = sum4(equiv4);
       // Distribute to the lower neighbours
       for (int it = 0; it < 4; it++) {
         if (diff4[it] >= 0) // Outflows only

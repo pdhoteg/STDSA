@@ -75,6 +75,10 @@ public:
   /// HORIZON_SHIFT (and HORIZON_DX, HORIZON_DY) after the last step
   void write(ResultFile& out) const;
 
+  /// State kept from step to step, for a checkpoint (checkpoint.h)
+  void save(StateWriter& w) const;
+  void load(StateReader& r);
+
 private:
   bool compaction_ = false;
   bool lateral_ = false;

@@ -65,6 +65,12 @@ void ColumnGrid::createBasement(int nx, int ny, const Volume& sed) {
   }
 }
 
+void ColumnGrid::setBasementFractions(int ix, int iy, const float* fracs) {
+  float* base = (*this)(ix, iy)[0];
+  for (int is = 0; is < SedColumn::numSediments(); is++)
+    base[is] = fracs[is] * kBasementThickness;
+}
+
 void ColumnGrid::addEmptyLayer() {
   for (SedColumn& col : cols_)
     col.push_back();

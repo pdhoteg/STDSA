@@ -21,6 +21,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "sheet_flow.h"
+#include "../model/stability.h"
 #include "../core/detmath.h"
 #include "../core/grid_ops.h"
 
@@ -220,7 +221,8 @@ void streamIncision(const Routing& r, const vector<char>& soft,
     if (j >= 0 && r.land[j])
       hr -= e[j];
     double f = (double)law.k * dt * dm::pow(r.q[i], law.m) /
-      dm::pow(r.len[i], law.n) * (soft[i] ? law.sed_k : 1.0F);
+      dm::pow(r.len[i], law.n) * (soft[i] ? law.sed_k :
+      law.rock_k != nullptr ? (*law.rock_k)[i] : 1.0F);
     double h;
     if (law.n == 1)
       h = (h0 + f * hr) / (1.0 + f);
@@ -269,20 +271,20 @@ void sheetFlowSources(const SheetFlowInput& in, float time, int nx, int ny,
 void moveBySheetFlow(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const SheetFlowInput& in, Grid& discharge, Grid& depth, double& lost,
-  double& to_sea) {
+  double& to_sea, Stability* st) {
   Grid src;
   sheetFlowSources(in, (timebeg + timeend) / 2.0F, (int)top.n_rows,
     (int)top.n_cols, src);
   moveByOverlandFlow(top, columns, cellside, timebeg, timeend, sealevel,
     diameters, src, in.sed_factor, in.plume_length, nullptr, discharge,
-    depth, lost, to_sea);
+    depth, lost, to_sea, st);
 }
 
 void moveByOverlandFlow(Grid& top, ColumnGrid& columns, float cellside,
   float timebeg, float timeend, float sealevel, const Vec& diameters,
   const Grid& src, float sed_factor, float plume_length,
   const ErosionLaw* law, Grid& discharge, Grid& depth, double& lost,
-  double& to_sea) {
+  double& to_sea, Stability* st) {
   int nx = (int)top.n_rows;
   int ny = (int)top.n_cols;
   int n = nx * ny;
@@ -344,7 +346,11 @@ void moveByOverlandFlow(Grid& top, ColumnGrid& columns, float cellside,
   // Stream power: the implicit incision is stable, so larger increments
   float maxinc = law ? kMaxStreamIncrement : kMaxThickIncrement;
   int nsteps = (int)ceil(capmax / maxinc);
-  nsteps = min(max(nsteps, 1), kMaxIncrements);
+  int most = st != nullptr ? st->cap(kMaxIncrements) : kMaxIncrements;
+  nsteps = min(max(nsteps, 1), most);
+  if (st != nullptr)
+    st->record(law ? Scheme::StreamPower : Scheme::SheetFlow, nsteps, 0, 0,
+      ceil(capmax / maxinc));
   float dt = duration / (float)nsteps;
   float capcoeff = sed_factor * dt / (float)cellarea / maxtrans;
 

@@ -301,6 +301,18 @@ bool write(const std::string& filename, const std::string& keyword,
   return ok;
 }
 
+/// Fraction of grain class k in the top layer (with provenance: summed
+/// over the copies of the class)
+static float classTopFrac(const SedColumn& col, int k) {
+  int g = SedColumn::groupSize();
+  if (g == 1)
+    return col.significantTopFrac(k);
+  float f = 0;
+  for (int t = 0; t < g; t++)
+    f += col.significantTopFrac(k * g + t);
+  return f;
+}
+
 /// Sediment fractions of the top layers ///
 void writeTopFractions(ostream& os, const string& keyword,
   const ColumnGrid& columns, int ised) {
@@ -311,7 +323,7 @@ void writeTopFractions(ostream& os, const string& keyword,
   os << fixed << setprecision(3);
   for (int iy = 0; iy < columns.numRows(); iy++) {
     for (int ix = 0; ix < columns.numCols(); ix++)
-      os << " " << setw(5) << columns(ix, iy).significantTopFrac(ised);
+      os << " " << setw(5) << classTopFrac(columns(ix, iy), ised);
     os << '\n';
   }
   os.flags(flags);
@@ -321,11 +333,11 @@ void writeTopFractions(ostream& os, const string& keyword,
 bool write(const string& filename, const string& keyword,
   const ColumnGrid& columns) {
   if (isGridbPath(filename)) { // Binary file: full-precision fractions
-    for (int is = 0; is < SedColumn::numSediments(); is++) {
+    for (int is = 0; is < SedColumn::numClasses(); is++) {
       Grid frac(columns.numCols(), columns.numRows());
       for (int iy = 0; iy < columns.numRows(); iy++)
         for (int ix = 0; ix < columns.numCols(); ix++)
-          frac(ix, iy) = columns(ix, iy).significantTopFrac(is);
+          frac(ix, iy) = classTopFrac(columns(ix, iy), is);
       if (!gridbWrite(filename, keyword + to_string(is + 1), frac))
         return false;
     }
@@ -337,7 +349,7 @@ bool write(const string& filename, const string& keyword,
   ostream& os = filename.empty() ? cout : file;
   if (!os.good())
     return false;
-  for (int is = 0; is < SedColumn::numSediments(); is++)
+  for (int is = 0; is < SedColumn::numClasses(); is++)
     writeTopFractions(os, keyword + to_string(is + 1), columns, is);
   os.flush();
   return os.good();

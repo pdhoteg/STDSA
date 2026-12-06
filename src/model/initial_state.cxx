@@ -59,7 +59,8 @@ struct ContinuedResult {
 const char* const kCarriedMaps[] = {"TECTONICS", "FAULT_THROW",
   "FLEX_DEFLECTION", "THERMAL_SUBS", "WAVE_ERG_MAP", "WAVE_ERGVX_MAP",
   "WAVE_ERGVY_MAP", "WAVE_CUR_VX_MAP", "WAVE_CUR_VY_MAP",
-  "SFLOW_DISCHARGE_MAP", "SFLOW_DEPTH_MAP", "TURBIDITY_MAP"};
+  "SFLOW_DISCHARGE_MAP", "SFLOW_DEPTH_MAP", "TURBIDITY_MAP",
+  "SALT_THICKNESS", "SALT_ROOF"};
 
 /// Index (from 1) of a sediment keyword SED<n>, 0 if key is none
 int sedIndex(const std::string& key) {
@@ -222,7 +223,7 @@ bool writeLayer(const ModelInput& in, int ilayer, float time, float sealevel,
   }
   for (const char* key : {"WAVE_ERG_MAP", "WAVE_ERGVX_MAP", "WAVE_ERGVY_MAP",
       "WAVE_CUR_VX_MAP", "WAVE_CUR_VY_MAP", "SFLOW_DISCHARGE_MAP",
-      "SFLOW_DEPTH_MAP", "TURBIDITY_MAP"}) {
+      "SFLOW_DEPTH_MAP", "TURBIDITY_MAP", "SALT_THICKNESS", "SALT_ROOF"}) {
     const Grid& g = find(maps, key);
     if (!g.empty())
       write(out, key, g);
@@ -241,6 +242,10 @@ bool checkMapSizes(const ModelInput& in, std::ostream& log) {
   if (!in.tectonics.empty() && size(in.tectonics) != size(in.top))
     return bad("initial_tectonics", in.tectonics.n_rows,
       in.tectonics.n_cols);
+  if (!in.organic.productivity_map.empty() &&
+      size(in.organic.productivity_map) != size(in.top))
+    return bad("organic productivity_map", in.organic.productivity_map.n_rows,
+      in.organic.productivity_map.n_cols);
   const std::pair<const char*, const Volume*> maps[] = {
     {"growth map", &in.growth.map}, {"dispersion map", &in.disp.map},
     {"sheet_flow map", &in.sflow.map}, {"tectonics map", &in.tect.map}};
@@ -299,6 +304,12 @@ bool buildInitialState(ModelInput& in, ColumnGrid& columns,
         return false;
       in.xorigin = (float)geom.xorigin;
       in.yorigin = (float)geom.yorigin;
+      log << std::endl;
+    }
+    if (!in.import_notes.empty()) {
+      log << "Imported in world coordinates:" << std::endl;
+      for (const std::string& n : in.import_notes)
+        log << "  " << n << std::endl;
       log << std::endl;
     }
     if (in.top.empty()) {
@@ -390,14 +401,30 @@ bool buildInitialState(ModelInput& in, ColumnGrid& columns,
         numsed = 3;
       }
       log << "Sediments: " << numsed << std::endl;
-      SedColumn::setNumSediments(numsed);
+      // Provenance: numsed classes, each as one copy per source
+      int ngroup = 1;
+      if (in.provenance.on) {
+        if (!setupProvenance(in, numsed, log))
+          return false;
+        ngroup = (int)in.provenance.sources.size();
+        SedColumn::setGroupSize(ngroup);
+        if (sed.n_slices > 0) { // The basement into its own copy
+          Volume all(sed.n_rows, sed.n_cols, (arma::uword)numsed * ngroup,
+            arma::fill::zeros);
+          for (int is = 0; is < numsed && is < (int)sed.n_slices; is++)
+            all.slice(is * ngroup) = sed.slice(is);
+          sed = all;
+        }
+      }
+      SedColumn::setNumSediments(numsed * ngroup);
 
       // Basement
       bool onevalue = sed.n_rows <= 1 && sed.n_cols <= 1;
       if (onevalue) {
-        Vec fracs(numsed);
+        Vec fracs(numsed * ngroup, arma::fill::zeros);
         for (int is = 0; is < numsed; is++)
-          fracs(is) = sed.n_elem > 0 ? sed(0, 0, is) : 1.0F / numsed;
+          fracs(is * ngroup) = sed.n_elem > 0 ? sed(0, 0, is * ngroup) :
+            1.0F / numsed;
         columns.createBasement(in.top.n_rows, in.top.n_cols, fracs);
       }
       else {
@@ -430,8 +457,17 @@ bool buildInitialState(ModelInput& in, ColumnGrid& columns,
         }
         log << std::endl;
       }
-      SedColumn::setSedTransFromDiam(in.sed_diameters);
+      if (ngroup > 1) {
+        Vec diam(numsed * ngroup);
+        for (int is = 0; is < numsed * ngroup; is++)
+          diam(is) = in.sed_diameters(is / ngroup);
+        SedColumn::setSedTransFromDiam(diam);
+      }
+      else
+        SedColumn::setSedTransFromDiam(in.sed_diameters);
       if (!writeResultHeader(in, log))
+        return false;
+      if (in.provenance.on && !expandProvenance(in, log))
         return false;
     }
     else {
@@ -478,6 +514,8 @@ bool buildInitialState(ModelInput& in, ColumnGrid& columns,
   c.sheet_discharge = lastMap("SFLOW_DISCHARGE_MAP");
   c.sheet_depth = lastMap("SFLOW_DEPTH_MAP");
   c.turbidity = lastMap("TURBIDITY_MAP");
+  c.salt_thickness = lastMap("SALT_THICKNESS");
+  c.salt_roof = lastMap("SALT_ROOF");
   c.fault_throw = kept["FAULT_THROW"];
   c.flexure = kept["FLEX_DEFLECTION"];
   c.thermal = kept["THERMAL_SUBS"];

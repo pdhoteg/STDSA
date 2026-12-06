@@ -52,6 +52,10 @@ public:
   /// Basement of thickness 1E30 with fractions sed(ix, iy, is)
   void createBasement(int nx, int ny, const Volume& sed);
 
+  /// Basement of node (ix, iy) of thickness 1E30 with fractions fracs
+  /// (adding to 1)
+  void setBasementFractions(int ix, int iy, const float* fracs);
+
   /// Add an empty top layer to every column
   void addEmptyLayer();
 

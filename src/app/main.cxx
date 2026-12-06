@@ -18,14 +18,22 @@ License
 
 Description
     Command-line program: runs the simulation of each run file given.
-
-    Usage: STDSA run1.toml [run2.toml ...]
+    Usage: STDSA [options] run1.toml [run2.toml ...]
+      --set key=value     change a value of the run files as read (any
+                          number of times), e.g. --set dispersion[1].factor=0.05
+      --measures file     write the [[measure]] values of file at the end
+                          of each run to measures.csv next to its result
+      --ensemble file     run the ensemble of file (see ensemble.h)
+      --restart file      go on from checkpoint file (one run file; see
+                          checkpoint.h)
 \*---------------------------------------------------------------------------*/
 
 #include <chrono>
 #include <iostream>
 #include <string>
+#include <vector>
 
+#include "../model/ensemble.h"
 #include "../model/simulation.h"
 #include "stdsa_config.h"
 
@@ -34,31 +42,70 @@ using namespace std;
 int main(int argc, char* argv[]) {
   cerr << "STDSA " << STDSA_VERSION <<
     ": Syn-Tectonic Deformation and Sedimentation Architecture" << endl;
-  if (argc <= 1) {
-    cerr << "Usage: STDSA run.toml [run2.toml ...]" << endl <<
-      "  Runs the simulation of each run file (see docs/FILE_FORMATS.md)."
-      << endl;
+  vector<string> runfiles, settings;
+  string measures, ensemble, restart;
+  for (int i = 1; i < argc; i++) {
+    string arg(argv[i]);
+    if (arg.empty())
+      continue;
+    if (arg == "--set" || arg == "--measures" || arg == "--ensemble" ||
+        arg == "--restart") {
+      if (i + 1 >= argc) {
+        cerr << "ERROR: " << arg << " needs a value" << endl;
+        return 1;
+      }
+      string val(argv[++i]);
+      if (arg == "--set")
+        settings.push_back(val);
+      else if (arg == "--restart")
+        restart = val;
+      else
+        (arg == "--measures" ? measures : ensemble) = val;
+      continue;
+    }
+    if (arg[0] == '-') {
+      cerr << "WARNING: unknown option '" << arg << "' ignored" << endl;
+      continue;
+    }
+    runfiles.push_back(arg);
+  }
+  if (runfiles.empty() && ensemble.empty()) {
+    cerr << "Usage: STDSA [--set key=value ...] [--measures file] "
+      "run.toml [run2.toml ...]" << endl <<
+      "       STDSA [--set key=value ...] --restart file.ckpt run.toml" <<
+      endl <<
+      "       STDSA --ensemble ensemble.toml" << endl <<
+      "  Runs the simulation of each run file, or an ensemble of runs "
+      "(see docs/FILE_FORMATS.md)." << endl;
+    return 1;
+  }
+  if (!restart.empty() && (runfiles.size() != 1 || !ensemble.empty())) {
+    cerr << "ERROR: --restart needs one run file (the one that wrote the "
+      "checkpoint)" << endl;
     return 1;
   }
   auto begin = chrono::steady_clock::now();
-
   bool ok = true;
-  for (int i = 1; i < argc; i++) {
-    string runfile(argv[i]);
-    if (runfile.empty())
-      continue;
-    if (runfile[0] == '-') {
-      cerr << "WARNING: unknown option '" << runfile << "' ignored" << endl;
-      continue;
-    }
-    cerr << endl << string(60, '=') << endl << "Run file: " << runfile <<
-      endl;
-    stdsa::Simulation sim(runfile);
-    if (!sim.run())
-      return 1;
-    ok = ok && sim.ok();
+  if (!ensemble.empty()) {
+    if (!runfiles.empty() || !settings.empty() || !measures.empty())
+      cerr << "WARNING: with --ensemble, run files, --set and --measures "
+        "are ignored" << endl;
+    ok = stdsa::runEnsemble(ensemble, argv[0]);
   }
-
+  else
+    for (const string& runfile : runfiles) {
+      cerr << endl << string(60, '=') << endl << "Run file: " << runfile <<
+        endl;
+      stdsa::Simulation sim(runfile);
+      sim.setSettings(settings);
+      if (!restart.empty())
+        sim.setRestart(restart);
+      if (!measures.empty())
+        sim.setMeasureFile(measures);
+      if (!sim.run())
+        return 1;
+      ok = ok && sim.ok();
+    }
   double secs = chrono::duration_cast<chrono::microseconds>(
     chrono::steady_clock::now() - begin).count() / 1e6;
   cerr << endl << (ok ? "Finished." : "Finished with errors.") <<

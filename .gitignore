@@ -7,3 +7,4 @@ examples/*/output/run.log
 examples/*/output/wheeler*
 examples/*/output/sedfault*
 examples/*/output/structure*
+examples/*/output/*.ckpt

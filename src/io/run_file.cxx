@@ -21,8 +21,10 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "run_file.h"
+#include "../model/checkpoint.h"
 #include "gridb.h"
 #include "result_export.h"
+#include "surface_import.h"
 #include "toml.h"
 #include "../model/model_input.h"
 
@@ -319,6 +321,62 @@ private:
     return true;
   }
 
+  // A fault trace: rows [x, y] (m, model coordinates) or a line of an
+  // interpretation file in world coordinates: { file = "faults.csv",
+  // name = "F1" } (name: the line's name or number; not needed when the
+  // file holds one line)
+  bool trace(const Value& v, Curve& out) {
+    if (!v.isTable())
+      return curve(v, "trace", out);
+    const Value* f = v.find("file");
+    if (!checkKeys(v, "trace", {"file", "name"}) || !f || !f->isString())
+      return fail(v, "trace must be rows [x, y] (m, model coordinates) or "
+        "{ file = \"faults.csv\", name = \"F1\" } (world coordinates)");
+    GridGeometry g;
+    if (!placedGrid(v, "trace", false, g))
+      return false;
+    std::vector<Polyline> lines;
+    std::string e;
+    if (!readPolylines(path(f->text), lines, e))
+      return fail(*f, e);
+    std::string names;
+    for (size_t i = 0; i < lines.size() && i < 20; i++)
+      names += std::string(i ? ", " : "") + "\"" + lines[i].name + "\"";
+    const Polyline* p = nullptr;
+    const Value* n = v.find("name");
+    if (n) {
+      std::string want = n->text;
+      for (const Polyline& l : lines)
+        if (l.name == want && !p)
+          p = &l;
+      if (!p && n->isNumber()) {
+        int k = std::atoi(want.c_str());
+        if (k >= 1 && k <= (int)lines.size())
+          p = &lines[k - 1];
+      }
+      if (!p)
+        return fail(*n, "'" + f->text + "' has no line '" + want +
+          "' (it has " + names + ")");
+    }
+    else if (lines.size() == 1)
+      p = &lines[0];
+    else
+      return fail(v, "'" + f->text + "' holds " +
+        std::to_string(lines.size()) + " lines: give name (" + names + ")");
+    if (p->x.size() < 2)
+      return fail(v, "line '" + p->name + "' of '" + f->text + "' has " +
+        "fewer than 2 points");
+    out.resize(p->x.size());
+    for (size_t i = 0; i < p->x.size(); i++) {
+      double gx, gy;
+      g.gridXY(p->x[i], p->y[i], gx, gy);
+      out[i] = Point((float)(gx * g.cellside), (float)(gy * g.cellside));
+    }
+    in_.import_notes.push_back("fault trace '" + p->name + "' from '" +
+      f->text + "' (" + std::to_string(p->x.size()) + " points)");
+    return true;
+  }
+
   // A curve: rows of (x, y)
   bool curve(const Value& v, const std::string& what, Curve& out) {
     Grid t;
@@ -379,13 +437,86 @@ private:
     return true;
   }
 
-  // A map: "file.grid" or { values = [[...], ...] }
+  // The model grid in world coordinates, for points and lines read from
+  // interpretation files; with needsize also its number of nodes
+  bool placedGrid(const Value& v, const std::string& what, bool needsize,
+      GridGeometry& g) {
+    const BathymetryImport& imp = in_.bathymetry_import;
+    bool size = geom_.count("NX") && geom_.count("NY");
+    if (!imp.file.empty() && (imp.fit_origin || (needsize && !size)))
+      return fail(v, what + ": points and lines from a file need the grid "
+        "placed first; the bathymetry is imported from points, so give "
+        "xorigin, yorigin, nx and ny in [grid]");
+    if (needsize && !size)
+      return fail(v, what + ": points from a file need nx and ny (in "
+        "[grid] or from a .grid bathymetry)");
+    auto num = [&](const char* k, double d) {
+      return geom_.count(k) ? (double)toFloat(geom_[k]) : d;
+    };
+    g.cellside = num("CELLSIDE", 100);
+    g.xorigin = num("XORIGIN", 0);
+    g.yorigin = num("YORIGIN", 0);
+    g.rotation = num("ROTATION", 0);
+    g.nx = size ? (int)num("NX", 0) : 0;
+    g.ny = size ? (int)num("NY", 0) : 0;
+    return true;
+  }
+
+  // A map from scattered points or an IRAP grid in world coordinates,
+  // resampled on the model grid
+  bool importMap(const Value& v, const std::string& file, double zfactor,
+      const std::string& what, Grid& out) {
+    GridGeometry g;
+    if (!placedGrid(v, what, true, g))
+      return false;
+    std::vector<double> x, y, z;
+    std::ostringstream log;
+    Grid grid;
+    if (!readSurfacePoints(path(file), zfactor, x, y, z, log) ||
+        !regridSurface(x, y, z, g, grid, log)) {
+      std::string text = log.str(), last;
+      std::istringstream ls(text);
+      for (std::string l; std::getline(ls, l);)
+        if (l.find("ERROR") != std::string::npos)
+          last = l;
+      return fail(v, what + ": " + (last.empty() ? "cannot import '" +
+        file + "'" : last));
+    }
+    in_.import_notes.push_back(what + " map from '" + file + "' (" +
+      std::to_string(x.size()) + " points)");
+    std::istringstream ls(log.str());
+    for (std::string l; std::getline(ls, l);)
+      if (l.find("WARNING") != std::string::npos)
+        in_.import_notes.push_back("  " + what + ": " + l);
+    out = grid;
+    return true;
+  }
+
+  // A map: "file.grid", { values = [[...], ...] }, or points in world
+  // coordinates: "points.xyz" (X Y Z, CSV, IRAP) or { file = "...",
+  // z_factor = -1 }
   bool map(const Value& v, const std::string& what, bool adopt, Grid& out) {
     MapFile m;
+    if (v.isString() && !isGridPath(v.text))
+      return importMap(v, v.text, 1.0, what, out);
+    if (v.isTable() && v.find("file")) {
+      const Value* f = v.find("file");
+      double zf = 1;
+      if (!checkKeys(v, what, {"file", "z_factor"}) || !f->isString())
+        return fail(v, what + " must be { file = \"points.xyz\", "
+          "z_factor = ... }");
+      if (const Value* z = v.find("z_factor")) {
+        float zz = 1;
+        if (!number(*z, "z_factor", zz))
+          return false;
+        zf = zz;
+      }
+      if (isGridPath(f->text))
+        return fail(*f, what + ": a .grid map is given as \"file.grid\"; "
+          "{ file = ... } is for points");
+      return importMap(*f, f->text, zf, what, out);
+    }
     if (v.isString()) {
-      if (!isGridPath(v.text))
-        return fail(v, what + ": grid files have the extension .grid "
-          "(or .gridb, binary)");
       std::string e;
       if (!readMapFile(path(v.text), m, e))
         return fail(v, e);
@@ -397,8 +528,9 @@ private:
       m.path = v.where();
     }
     else
-      return fail(v, what + " must be a .grid file name or "
-        "{ values = [[...], ...] } (rows south to north)");
+      return fail(v, what + " must be a .grid file name, "
+        "{ values = [[...], ...] } (rows south to north) or points in world "
+        "coordinates (\"points.xyz\" or { file = ..., z_factor = ... })");
     if (!checkMapHeader(m, adopt))
       return false;
     out = m.values;
@@ -415,11 +547,26 @@ private:
   bool readFlexure(const Value& v);
   bool readStreamPower(const Value& v);
   bool readHillslope(const Value& v);
+  bool readSlopeFailure(const Value& v);
+  bool readKarst(const Value& v);
+  bool readCementation(const Value& v);
+  bool readTide(const Value& v);
+  bool readPelagic(const Value& v);
+  bool readOrganic(const Value& v);
+  bool readSalt(const Value& v);
   bool readMaps(const Value& v);
   bool readThrustSequence(const Value& v);
   bool readThermal(const Value& v);
   bool readWaveCurrents(const Value& v);
   bool readCompaction(const Value& v);
+  bool readBackstrip(const Value& v);
+  bool readSynthetic(const Value& root);
+  bool readProvenance(const Value& v);
+  bool readFacies(const Value& root);
+  bool readCheckpoint(const Value& v);
+  bool readStability(const Value& v);
+  bool readBudget(const Value& v);
+  bool readSequence(const Value& v);
 
   // Process groups: [name] or [[name]], one entry per group
   using GroupFn = std::function<bool(const Value&, size_t)>;
@@ -435,7 +582,9 @@ bool RunReader::read(Value root) {
   std::set<std::string> known = {"title", "output", "postprocess", "export",
     "export_every", "continue_from", "grid", "bathymetry", "sediments",
     "time", "initial_tectonics", "structure", "flexure", "thermal",
-    "stream_power", "hillslope", "maps", "thrust_sequence",
+    "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
+    "synthetic", "seismic", "well", "provenance", "facies", "checkpoint",
+    "stability", "budget", "sequence",
     "wave_currents", "compaction", "dispersion", "growth",
     "channel", "wave", "tectonics", "fault", "sheet_flow", "tide"};
   if (!checkKeys(root, "", known))
@@ -452,7 +601,8 @@ bool RunReader::readRun(const Value& root) {
   if ((v = root.find("postprocess")) &&
       !text(*v, "postprocess", in_.postprocess))
     return false;
-  // Export of the result: "file" or ["file", ...] (.pvd, .vts or .nc)
+  // Export of the result: "file" or ["file", ...] (.pvd, .vts, .nc,
+  // .grdecl, .zmap, .cps, .csv or .xyz)
   if ((v = root.find("export"))) {
     std::vector<const Value*> names;
     if (v->isString())
@@ -461,14 +611,14 @@ bool RunReader::readRun(const Value& root) {
       for (const auto& x : v->items)
         names.push_back(&x);
     else
-      return fail(*v, "export must be a file name or an array of file "
-        "names (.pvd, .vts or .nc)");
+      return fail(*v, std::string("export must be a file name or an array "
+        "of file names (") + kExportNames + ")");
     for (const Value* x : names) {
       if (!x->isString())
         return fail(*x, "export must hold file names (strings)");
       if (!isExportPath(x->text))
-        return fail(*x, "export file '" + x->text + "' must end in .pvd, "
-          ".vts or .nc");
+        return fail(*x, "export file '" + x->text + "' must end in " +
+          kExportNames);
       in_.exports.push_back(x->text);
     }
   }
@@ -550,6 +700,20 @@ bool RunReader::readRun(const Value& root) {
     return false;
   if ((v = root.find("hillslope")) && !readHillslope(*v))
     return false;
+  if ((v = root.find("slope_failure")) && !readSlopeFailure(*v))
+    return false;
+  if ((v = root.find("karst")) && !readKarst(*v))
+    return false;
+  if ((v = root.find("cementation")) && !readCementation(*v))
+    return false;
+  if ((v = root.find("tide")) && !readTide(*v))
+    return false;
+  if ((v = root.find("pelagic")) && !readPelagic(*v))
+    return false;
+  if ((v = root.find("organic")) && !readOrganic(*v))
+    return false;
+  if ((v = root.find("salt")) && !readSalt(*v))
+    return false;
   if ((v = root.find("maps")) && !readMaps(*v))
     return false;
   if ((v = root.find("thrust_sequence")) && !readThrustSequence(*v))
@@ -562,6 +726,22 @@ bool RunReader::readRun(const Value& root) {
     return false;
   if ((v = root.find("compaction")) && !readCompaction(*v))
     return false;
+  if ((v = root.find("backstrip")) && !readBackstrip(*v))
+    return false;
+  if (!readSynthetic(root))
+    return false;
+  if ((v = root.find("provenance")) && !readProvenance(*v))
+    return false;
+  if (!readFacies(root))
+    return false;
+  if ((v = root.find("checkpoint")) && !readCheckpoint(*v))
+    return false;
+  if ((v = root.find("stability")) && !readStability(*v))
+    return false;
+  if ((v = root.find("budget")) && !readBudget(*v))
+    return false;
+  if ((v = root.find("sequence")) && !readSequence(*v))
+    return false;
 
   // Paths used by the run
   in_.outfile = runPath(in_.outfile, dir_);
@@ -569,6 +749,8 @@ bool RunReader::readRun(const Value& root) {
   in_.bathymetry_import.file = runPath(in_.bathymetry_import.file, dir_);
   for (auto& e : in_.exports)
     e = runPath(e, dir_);
+  in_.budget_file = runPath(in_.budget_file, dir_);
+  in_.sequence.file = runPath(in_.sequence.file, dir_);
   return true;
 }
 
@@ -810,6 +992,219 @@ bool RunReader::readHillslope(const Value& v) {
   return true;
 }
 
+bool RunReader::readSlopeFailure(const Value& v) {
+  Value t;
+  if (!single(v, "slope_failure", {"critical_angle", "runout_angle",
+      "fine_diameter", "turbidite_angle", "bedrock", "submarine_only"}, t))
+    return false;
+  SlopeFailureInput& f = in_.slope_failure;
+  const Value* x = t.find("critical_angle");
+  if (!x)
+    return fail(t, "[slope_failure] needs critical_angle (degrees, one "
+      "value per sediment)");
+  if (!vector(*x, "critical_angle", f.critical_angle))
+    return false;
+  const std::pair<const char*, float*> keys[] = {
+    {"runout_angle", &f.runout_angle}, {"fine_diameter", &f.fine_diameter},
+    {"turbidite_angle", &f.turbidite_angle}};
+  for (const auto& k : keys)
+    if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+      return false;
+  float on = 0;
+  if ((x = t.find("bedrock")) && !flag(*x, "bedrock", on))
+    return false;
+  f.bedrock = on != 0;
+  on = 0;
+  if ((x = t.find("submarine_only")) && !flag(*x, "submarine_only", on))
+    return false;
+  f.submarine_only = on != 0;
+  return true;
+}
+
+bool RunReader::readKarst(const Value& v) {
+  Value t;
+  if (!single(v, "karst", {"rate", "soluble", "cover", "time_curve"}, t))
+    return false;
+  KarstInput& k = in_.karst;
+  const Value* x = t.find("rate");
+  if (!x)
+    return fail(t, "[karst] needs rate (m of soluble sediment dissolved "
+      "per ka above the sea)");
+  if (!number(*x, "rate", k.rate))
+    return false;
+  if (!(x = t.find("soluble")))
+    return fail(t, "[karst] needs soluble (the sediments that dissolve, "
+      "1 = SED1, ...)");
+  if (!vector(*x, "soluble", k.soluble))
+    return false;
+  if ((x = t.find("cover")) && !number(*x, "cover", k.cover))
+    return false;
+  if ((x = t.find("time_curve")) && !curve(*x, "time_curve", k.time_curve))
+    return false;
+  return true;
+}
+
+bool RunReader::readCementation(const Value& v) {
+  Value t;
+  if (!single(v, "cementation", {"from", "to", "marine_rate",
+      "marine_depth", "marine_max_depth", "meteoric_rate", "meteoric_depth",
+      "time_curve"}, t))
+    return false;
+  CementationInput& c = in_.cementation;
+  const Value* x;
+  if (!(x = t.find("from")))
+    return fail(t, "[cementation] needs from (the sediments that are "
+      "cemented, 1 = SED1, ...)");
+  if (!vector(*x, "from", c.from))
+    return false;
+  if (!(x = t.find("to")))
+    return fail(t, "[cementation] needs to (the cemented sediment of each "
+      "in from)");
+  if (!vector(*x, "to", c.to))
+    return false;
+  if (!t.find("marine_rate") && !t.find("meteoric_rate"))
+    return fail(t, "[cementation] needs marine_rate or meteoric_rate "
+      "(part cemented per ka)");
+  return (!(x = t.find("marine_rate")) ||
+      number(*x, "marine_rate", c.marine_rate)) &&
+    (!(x = t.find("marine_depth")) ||
+      number(*x, "marine_depth", c.marine_depth)) &&
+    (!(x = t.find("marine_max_depth")) ||
+      number(*x, "marine_max_depth", c.marine_max_depth)) &&
+    (!(x = t.find("meteoric_rate")) ||
+      number(*x, "meteoric_rate", c.meteoric_rate)) &&
+    (!(x = t.find("meteoric_depth")) ||
+      number(*x, "meteoric_depth", c.meteoric_depth)) &&
+    (!(x = t.find("time_curve")) ||
+      curve(*x, "time_curve", c.time_curve));
+}
+
+bool RunReader::readPelagic(const Value& v) {
+  Value t;
+  if (!single(v, "pelagic", {"rate", "composition", "hemipelagic",
+      "hemipelagic_composition", "shore_length", "min_depth", "full_depth",
+      "carbonate", "lysocline", "ccd", "time_curve"}, t))
+    return false;
+  PelagicInput& p = in_.pelagic;
+  const Value* x;
+  if ((x = t.find("rate")) && !number(*x, "rate", p.rate))
+    return false;
+  if ((x = t.find("hemipelagic")) && !number(*x, "hemipelagic",
+      p.hemipelagic))
+    return false;
+  if (!t.find("rate") && !t.find("hemipelagic"))
+    return fail(t, "[pelagic] needs rate (pelagic rain, m/ka) or "
+      "hemipelagic (rain at the shore, m/ka)");
+  if (!(x = t.find("composition")))
+    return fail(t, "[pelagic] needs composition (parts of each sediment "
+      "in the rain)");
+  if (!vector(*x, "composition", p.composition))
+    return false;
+  if ((x = t.find("hemipelagic_composition")) &&
+      !vector(*x, "hemipelagic_composition", p.hemipelagic_composition))
+    return false;
+  if ((x = t.find("shore_length")) && !number(*x, "shore_length",
+      p.shore_length))
+    return false;
+  if ((x = t.find("min_depth")) && !number(*x, "min_depth", p.min_depth))
+    return false;
+  if ((x = t.find("full_depth")) && !number(*x, "full_depth", p.full_depth))
+    return false;
+  if ((x = t.find("carbonate")) && !vector(*x, "carbonate", p.carbonate))
+    return false;
+  if ((x = t.find("lysocline")) && !number(*x, "lysocline", p.lysocline))
+    return false;
+  if ((x = t.find("ccd")) && !number(*x, "ccd", p.ccd))
+    return false;
+  if ((x = t.find("time_curve")) && !curve(*x, "time_curve", p.time_curve))
+    return false;
+  return true;
+}
+
+bool RunReader::readOrganic(const Value& v) {
+  Value t;
+  if (!single(v, "organic", {"productivity", "productivity_map",
+      "burial_max", "burial_rate", "anoxic_efficiency",
+      "omz_top", "omz_bottom", "stagnant_depth", "dry_density",
+      "time_curve"}, t))
+    return false;
+  OrganicInput& o = in_.organic;
+  const Value* x;
+  if (!(x = t.find("productivity")))
+    return fail(t, "[organic] needs productivity (primary production, "
+      "gC/m2/a)");
+  if (!number(*x, "productivity", o.productivity))
+    return false;
+  if ((x = t.find("productivity_map")) &&
+      !map(*x, "productivity_map", false, o.productivity_map))
+    return false;
+  const std::pair<const char*, float*> nums[] = {
+    {"burial_max", &o.burial_max}, {"burial_rate", &o.burial_rate},
+    {"anoxic_efficiency", &o.anoxic_efficiency}, {"omz_top", &o.omz_top},
+    {"omz_bottom", &o.omz_bottom}, {"stagnant_depth", &o.stagnant_depth},
+    {"dry_density", &o.dry_density}};
+  for (const auto& k : nums)
+    if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+      return false;
+  if ((x = t.find("time_curve")) && !curve(*x, "time_curve", o.time_curve))
+    return false;
+  return true;
+}
+
+bool RunReader::readSalt(const Value& v) {
+  Value t;
+  if (!single(v, "salt", {"thickness", "roof", "viscosity", "salt_density",
+      "overburden_density", "water_density", "load_spread"}, t))
+    return false;
+  SaltInput& a = in_.salt;
+  const Value* x;
+  // A number, or a map
+  auto field = [&](const char* key, float& value, Grid& m) {
+    if (!(x = t.find(key)))
+      return true;
+    return x->isNumber() ? number(*x, key, value) : map(*x, key, false, m);
+  };
+  if (!t.find("thickness"))
+    return fail(t, "[salt] needs thickness (m, a number or a map)");
+  if (!field("thickness", a.thickness, a.thickness_map) ||
+      !field("roof", a.roof, a.roof_map))
+    return false;
+  const std::pair<const char*, float*> nums[] = {
+    {"viscosity", &a.viscosity}, {"salt_density", &a.salt_density},
+    {"overburden_density", &a.overburden_density},
+    {"water_density", &a.water_density},
+    {"load_spread", &a.load_spread}};
+  for (const auto& k : nums)
+    if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+      return false;
+  return true;
+}
+
+bool RunReader::readTide(const Value& v) {
+  Value t;
+  if (!single(v, "tide", {"range", "factor", "critical_velocity", "period",
+      "open_depth", "excursion", "time_curve"}, t))
+    return false;
+  TideInput& d = in_.tide;
+  const Value* x;
+  if (!(x = t.find("range")) || !number(*x, "range", d.range))
+    return x ? false : fail(t, "[tide] needs range (tidal range, m)");
+  if (!(x = t.find("factor")) || !number(*x, "factor", d.factor))
+    return x ? false : fail(t, "[tide] needs factor (erosion rate, m/ka)");
+  if (!(x = t.find("critical_velocity")) ||
+      !vector(*x, "critical_velocity", d.critical_velocity))
+    return x ? false : fail(t, "[tide] needs critical_velocity (m/s, one "
+      "value per sediment)");
+  const std::pair<const char*, float*> keys[] = {{"period", &d.period},
+    {"open_depth", &d.open_depth}, {"excursion", &d.excursion}};
+  for (const auto& k : keys)
+    if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+      return false;
+  if ((x = t.find("time_curve")) && !curve(*x, "time_curve", d.time_curve))
+    return false;
+  return true;
+}
+
 bool RunReader::readMaps(const Value& v) {
   Value t;
   if (!single(v, "maps", {"erosion"}, t))
@@ -907,6 +1302,342 @@ bool RunReader::readCompaction(const Value& v) {
     vector(*t.find("decay_length"), "decay_length", in_.compaction.decay);
 }
 
+bool RunReader::readBackstrip(const Value& v) {
+  Value t;
+  if (!single(v, "backstrip", {"grain_density", "mantle_density",
+      "water_density"}, t))
+    return false;
+  BackstripInput& b = in_.backstrip;
+  b.on = true;
+  const Value* x;
+  if ((x = t.find("grain_density"))) {
+    if (x->isNumber()) {
+      float g = 0;
+      if (!number(*x, "grain_density", g))
+        return false;
+      b.grain_density = Vec{g};
+    }
+    else if (!vector(*x, "grain_density", b.grain_density))
+      return false;
+  }
+  const std::pair<const char*, float*> nums[] = {
+    {"mantle_density", &b.mantle_density},
+    {"water_density", &b.water_density}};
+  for (const auto& k : nums)
+    if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+      return false;
+  return true;
+}
+
+bool RunReader::readSynthetic(const Value& root) {
+  SyntheticInput& sy = in_.synthetic;
+  const Value* x;
+  if ((x = root.find("synthetic"))) {
+    Value t;
+    if (!single(*x, "synthetic", {"matrix_velocity", "grain_density",
+        "porosity", "decay_length", "fluid_velocity", "fluid_density",
+        "basement_velocity", "basement_density", "replacement_velocity",
+        "datum", "frequency", "sample_interval", "length", "well_step"}, t))
+      return false;
+    sy.on = true;
+    if (!t.find("matrix_velocity"))
+      return fail(t, "[synthetic] needs matrix_velocity (m/s: one value, "
+        "or one per sediment)");
+    const std::pair<const char*, Vec*> vecs[] = {
+      {"matrix_velocity", &sy.matrix_velocity},
+      {"grain_density", &sy.grain_density}, {"porosity", &sy.porosity},
+      {"decay_length", &sy.decay}};
+    for (const auto& k : vecs) {
+      if (!(x = t.find(k.first)))
+        continue;
+      if (x->isNumber()) {
+        float g = 0;
+        if (!number(*x, k.first, g))
+          return false;
+        *k.second = Vec{g};
+      }
+      else if (!vector(*x, k.first, *k.second))
+        return false;
+    }
+    if (t.find("decay_length") && !t.find("porosity"))
+      return fail(*t.find("decay_length"), "[synthetic] decay_length needs "
+        "porosity");
+    const std::pair<const char*, float*> nums[] = {
+      {"fluid_velocity", &sy.fluid_velocity},
+      {"fluid_density", &sy.fluid_density},
+      {"basement_velocity", &sy.basement_velocity},
+      {"basement_density", &sy.basement_density},
+      {"replacement_velocity", &sy.replacement_velocity},
+      {"datum", &sy.datum}, {"frequency", &sy.frequency},
+      {"sample_interval", &sy.sample_interval}, {"length", &sy.length},
+      {"well_step", &sy.well_step}};
+    for (const auto& k : nums)
+      if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+        return false;
+    sy.has_datum = t.find("datum") != nullptr;
+  }
+  // x = number or [min, max]
+  auto range = [&](const Value& v, const char* what, float& a, float& b) {
+    if (v.isNumber()) {
+      if (!number(v, what, a))
+        return false;
+      b = a;
+      return true;
+    }
+    if (!v.isArray() || v.items.size() != 2 || !v.items[0].isNumber() ||
+        !v.items[1].isNumber())
+      return fail(v, std::string(what) + " must be a number or [min, max]");
+    a = toFloat(v.items[0].text);
+    b = toFloat(v.items[1].text);
+    if (b < a)
+      return fail(v, std::string(what) + " = [min, max] with max < min");
+    return true;
+  };
+  if (!readGroups(root, "seismic", {"file", "x", "y", "every"}, "file",
+      [&](size_t n) { sy.seismic.resize(n); },
+      [&](const Value& t, size_t i) {
+        SeismicSection& s = sy.seismic[i];
+        if (!text(*t.find("file"), "file", s.file))
+          return false;
+        if (!hasExtension(s.file, ".sgy") && !hasExtension(s.file, ".segy"))
+          return fail(*t.find("file"), "[[seismic]] file must end in .sgy "
+            "or .segy");
+        s.has_x = t.find("x") != nullptr;
+        s.has_y = t.find("y") != nullptr;
+        return (!s.has_x || range(*t.find("x"), "x", s.x0, s.x1)) &&
+          (!s.has_y || range(*t.find("y"), "y", s.y0, s.y1)) &&
+          (!(x = t.find("every")) || number(*x, "every", s.every));
+      }))
+    return false;
+  if (!readGroups(root, "well", {"name", "x", "y", "file"}, "name",
+      [&](size_t n) { sy.wells.resize(n); },
+      [&](const Value& t, size_t i) {
+        SyntheticWell& w = sy.wells[i];
+        for (const char* k : {"x", "y"})
+          if (!t.find(k))
+            return fail(t, std::string("[[well]] needs ") + k +
+              " (m from the grid origin)");
+        if (!text(*t.find("name"), "name", w.name) ||
+            !number(*t.find("x"), "x", w.x) ||
+            !number(*t.find("y"), "y", w.y) ||
+            ((x = t.find("file")) && !text(*x, "file", w.file)))
+          return false;
+        if (w.name.empty() || w.name.find_first_of("/\\") !=
+            std::string::npos)
+          return fail(*t.find("name"), "[[well]] name must be a plain, "
+            "non-empty name");
+        if (!w.file.empty() && !hasExtension(w.file, ".las"))
+          return fail(*t.find("file"), "[[well]] file must end in .las");
+        return true;
+      }))
+    return false;
+  if (!sy.on && (!sy.seismic.empty() || !sy.wells.empty()))
+    return fail(*root.find(sy.seismic.empty() ? "well" : "seismic"),
+      "[[seismic]] and [[well]] need a [synthetic] table (the velocities "
+      "and the wavelet)");
+  return true;
+}
+
+bool RunReader::readProvenance(const Value& v) {
+  Value t;
+  if (!single(v, "provenance", {"basement", "channel", "growth", "pelagic",
+      "bedrock_unit"}, t))
+    return false;
+  ProvenanceInput& p = in_.provenance;
+  p.on = true;
+  const Value* x;
+  // A name, or an array of names
+  auto names = [&](const char* key, std::vector<std::string>& out) {
+    if (!(x = t.find(key)))
+      return true;
+    out.clear();
+    if (x->isArray()) {
+      for (const Value& e : x->items) {
+        if (!e.isString())
+          return fail(e, std::string(key) + " must be a name or an array of "
+            "names");
+        out.push_back(e.text);
+      }
+      if (out.empty())
+        return fail(*x, std::string(key) + " must not be empty");
+      return true;
+    }
+    out.emplace_back();
+    return text(*x, key, out.back());
+  };
+  if ((x = t.find("basement")) && !text(*x, "basement", p.basement))
+    return false;
+  if ((x = t.find("pelagic")) && !text(*x, "pelagic", p.pelagic))
+    return false;
+  if (!in_.continue_from.empty())
+    return fail(t, "[provenance] cannot be used with continue_from (the "
+      "result keeps no sources)");
+  return names("channel", p.channel) && names("growth", p.growth) &&
+    names("bedrock_unit", p.bedrock_unit);
+}
+
+bool RunReader::readCheckpoint(const Value& v) {
+  Value t;
+  if (!single(v, "checkpoint", {"every", "times", "keep"}, t))
+    return false;
+  CheckpointInput& c = in_.checkpoint;
+  const Value* x;
+  if ((x = t.find("every"))) {
+    float n = 0;
+    if (!number(*x, "every", n))
+      return false;
+    if (n < 1 || n != std::floor(n))
+      return fail(*x, "[checkpoint] every must be a whole number of steps, "
+        "1 or more");
+    c.every = (int)n;
+  }
+  if ((x = t.find("times"))) {
+    Vec times;
+    if (!vector(*x, "times", times))
+      return false;
+    c.times.assign(times.begin(), times.end());
+  }
+  if ((x = t.find("keep"))) {
+    std::string k;
+    if (!text(*x, "keep", k))
+      return false;
+    if (k != "last" && k != "all")
+      return fail(*x, "[checkpoint] keep must be \"last\" or \"all\"");
+    c.keep_all = k == "all";
+  }
+  if (!c.on())
+    return fail(t, "[checkpoint] needs every (steps) or times (ka)");
+  return true;
+}
+
+bool RunReader::readStability(const Value& v) {
+  Value t;
+  if (!single(v, "stability", {"diffusion_number", "cap_factor", "on_limit"},
+      t))
+    return false;
+  StabilityInput& st = in_.stability;
+  const Value* x;
+  if ((x = t.find("diffusion_number"))) {
+    if (!number(*x, "diffusion_number", st.diffusion_number))
+      return false;
+    if (!(st.diffusion_number > 0 && st.diffusion_number <= 0.25F))
+      return fail(*x, "[stability] diffusion_number must be above 0 and at "
+        "most 0.25 (the explicit limit)");
+  }
+  if ((x = t.find("cap_factor"))) {
+    if (!number(*x, "cap_factor", st.cap_factor))
+      return false;
+    if (!(st.cap_factor >= 1 && st.cap_factor <= 1000))
+      return fail(*x, "[stability] cap_factor must be from 1 to 1000");
+  }
+  if ((x = t.find("on_limit"))) {
+    std::string k;
+    if (!text(*x, "on_limit", k))
+      return false;
+    if (k != "warn" && k != "stop")
+      return fail(*x, "[stability] on_limit must be \"warn\" or \"stop\"");
+    st.stop = k == "stop";
+  }
+  return true;
+}
+
+bool RunReader::readBudget(const Value& v) {
+  Value t;
+  if (!single(v, "budget", {"file"}, t))
+    return false;
+  const Value* x = t.find("file");
+  if (!x)
+    return fail(t, "[budget] needs file (a .csv file name)");
+  if (!text(*x, "file", in_.budget_file))
+    return false;
+  if (in_.budget_file.empty())
+    return fail(*x, "[budget] file must not be empty");
+  return true;
+}
+
+bool RunReader::readSequence(const Value& v) {
+  Value t;
+  if (!single(v, "sequence", {"file", "still_move"}, t))
+    return false;
+  SequenceInput& q = in_.sequence;
+  q.on = true;
+  const Value* x;
+  if ((x = t.find("file")) && !text(*x, "file", q.file))
+    return false;
+  if ((x = t.find("still_move"))) {
+    if (!number(*x, "still_move", q.still_move))
+      return false;
+    if (!(q.still_move >= 0))
+      return fail(*x, "[sequence] still_move must be 0 or more (m)");
+  }
+  return true;
+}
+
+bool RunReader::readFacies(const Value& root) {
+  std::vector<FaciesClass>& cls = in_.facies.classes;
+  // [min, max]
+  auto range = [&](const Value& v, const char* what, float& a, float& b) {
+    if (!v.isArray() || v.items.size() != 2 || !v.items[0].isNumber() ||
+        !v.items[1].isNumber())
+      return fail(v, std::string("[[facies]] ") + what + " must be [min, "
+        "max]");
+    a = toFloat(v.items[0].text);
+    b = toFloat(v.items[1].text);
+    if (b < a)
+      return fail(v, std::string("[[facies]] ") + what + " = [min, max] "
+        "with max < min");
+    return true;
+  };
+  return readGroups(root, "facies", {"name", "water_depth", "sediments",
+      "fraction", "thickness", "net"}, "name",
+    [&](size_t n) { cls.resize(n); },
+    [&](const Value& t, size_t i) {
+      FaciesClass& f = cls[i];
+      const Value* x;
+      if (!text(*t.find("name"), "name", f.name))
+        return false;
+      if (f.name.empty() || f.name.find_first_of(" \t/\\,") !=
+          std::string::npos)
+        return fail(*t.find("name"), "[[facies]] name must be a non-empty "
+          "name without spaces, commas or slashes");
+      if ((x = t.find("water_depth"))) {
+        f.has_depth = true;
+        if (!range(*x, "water_depth", f.depth_min, f.depth_max))
+          return false;
+      }
+      if ((x = t.find("thickness"))) {
+        f.has_thickness = true;
+        if (!range(*x, "thickness", f.thickness_min, f.thickness_max))
+          return false;
+      }
+      if (t.find("sediments") && !t.find("fraction"))
+        return fail(*t.find("sediments"), "[[facies]] sediments needs "
+          "fraction = [min, max] (part of the deposit made of them)");
+      if ((x = t.find("fraction"))) {
+        if (!t.find("sediments"))
+          return fail(*x, "[[facies]] fraction needs sediments (the grain "
+            "classes counted, 1 = SED1, ...)");
+        f.has_fraction = true;
+        if (!range(*x, "fraction", f.fraction_min, f.fraction_max))
+          return false;
+        Vec s;
+        if (!vector(*t.find("sediments"), "sediments", s))
+          return false;
+        for (float k : s) {
+          if (k != std::floor(k))
+            return fail(*t.find("sediments"), "[[facies]] sediments must "
+              "be whole numbers (1 = SED1, ...)");
+          f.sediments.push_back((int)k);
+        }
+      }
+      float net = 0;
+      if ((x = t.find("net")) && !flag(*x, "net", net))
+        return false;
+      f.net = net > 0;
+      return true;
+    });
+}
+
 bool RunReader::readGroups(const Value& root, const std::string& name,
     const std::set<std::string>& keys, const char* required,
     const std::function<void(size_t)>& resize, const GroupFn& one) {
@@ -944,7 +1675,7 @@ bool groupMaps(const std::vector<Grid>& maps, Volume& vol, std::string& err) {
       ny = m.n_cols;
       break;
     }
-  vol.zeros(nx, ny, maps.size());
+  vol.ones(nx, ny, maps.size()); // A group without a map: uniform (x 1)
   for (size_t i = 0; i < maps.size(); i++) {
     if (maps[i].empty())
       continue;
@@ -984,11 +1715,21 @@ bool RunReader::readProcesses(const Value& root) {
   // Growth
   GrowthInput& g = in_.growth;
   if (!readGroups(root, "growth", {"factor", "sed_id", "level_curve",
-      "time_curve", "energy_curve", "clarity_curve", "map"}, "factor",
+      "time_curve", "energy_curve", "clarity_curve", "map", "factory"},
+      "factor",
       [&](size_t n) { g.factor.zeros(n); g.sed_id.zeros(n);
         g.level_curve.resize(n); g.time_curve.resize(n);
-        g.energy_curve.resize(n); g.clarity_curve.resize(n); mapsOf(n); },
+        g.energy_curve.resize(n); g.clarity_curve.resize(n);
+        g.factory.assign(n, ""); mapsOf(n); },
       [&](const Value& t, size_t i) {
+        Curve level, clarity; // Only to check the name
+        if ((x = t.find("factory")) &&
+            !(text(*x, "factory", g.factory[i]) &&
+              (g.factory[i].empty() || growthFactory(g.factory[i], level,
+                clarity) ||
+               fail(*x, "factory must be \"tropical\", \"cool_water\" or "
+                 "\"mud_mound\""))))
+          return false;
         return number(*t.find("factor"), "factor", g.factor(i)) &&
           (!(x = t.find("sed_id")) || number(*x, "sed_id", g.sed_id(i))) &&
           (!(x = t.find("level_curve")) ||
@@ -999,7 +1740,9 @@ bool RunReader::readProcesses(const Value& root) {
             curve(*x, "energy_curve", g.energy_curve[i])) &&
           (!(x = t.find("clarity_curve")) ||
             curve(*x, "clarity_curve", g.clarity_curve[i])) &&
-          (!(x = t.find("map")) || map(*x, "map", false, maps[i]));
+          (!(x = t.find("map")) || map(*x, "map", false, maps[i])) &&
+          (g.factory[i].empty() || growthFactory(g.factory[i],
+            g.level_curve[i], g.clarity_curve[i]));
       }))
     return false;
   if (!g.factor.empty())
@@ -1062,6 +1805,25 @@ bool RunReader::readProcesses(const Value& root) {
     if (!groupMaps(maps, tc.map, err))
       return false;
 
+  // Bedrock units
+  BedrockUnitInput& bu = in_.bedrock;
+  if (!readGroups(root, "bedrock_unit", {"base", "erodibility",
+      "fractions"}, "erodibility",
+      [&](size_t n) { bu.base.assign(n, 0.0F); bu.base_map.assign(n,
+        Grid()); bu.erodibility.zeros(n); bu.fractions.assign(n, Vec()); },
+      [&](const Value& t, size_t i) {
+        if (!(x = t.find("base")))
+          return fail(t, "[[bedrock_unit]] needs base (elevation of its "
+            "base, m: a number or a map)");
+        if (!(x->isNumber() ? number(*x, "base", bu.base[i]) :
+            map(*x, "base", false, bu.base_map[i])))
+          return false;
+        return number(*t.find("erodibility"), "erodibility",
+          bu.erodibility(i)) && (!(x = t.find("fractions")) ||
+          vector(*x, "fractions", bu.fractions[i]));
+      }))
+    return false;
+
   // Faults
   FaultInput& f = in_.fault;
   const std::vector<std::pair<const char*, Vec*>> fnum = {
@@ -1097,7 +1859,7 @@ bool RunReader::readProcesses(const Value& root) {
           (!(x = t.find("profile")) ||
             choice(*x, "profile", kFaultProfiles, f.profile(i))) &&
           (!(x = t.find("lateral")) || flag(*x, "lateral", f.lateral(i))) &&
-          (!(x = t.find("trace")) || curve(*x, "trace", f.trace[i])) &&
+          (!(x = t.find("trace")) || trace(*x, f.trace[i])) &&
           (!(x = t.find("time_curve")) ||
             curve(*x, "time_curve", f.time_curve[i]));
       }))
@@ -1136,16 +1898,7 @@ bool RunReader::readProcesses(const Value& root) {
   if (!s.factor.empty())
     if (!groupMaps(maps, s.map, err))
       return false;
-
-  // Tides (read; the process is not implemented yet)
-  TideInput& td = in_.tide;
-  return readGroups(root, "tide", {"factor", "time_curve"}, "factor",
-    [&](size_t n) { td.factor.zeros(n); td.time_curve.resize(n); },
-    [&](const Value& t, size_t i) {
-      return number(*t.find("factor"), "factor", td.factor(i)) &&
-        (!(x = t.find("time_curve")) ||
-          curve(*x, "time_curve", td.time_curve[i]));
-    });
+  return true;
 }
 
 } // namespace
@@ -1264,7 +2017,128 @@ bool readMapFile(const std::string& path, MapFile& m, std::string& err) {
   return true;
 }
 
-bool readRunFile(const std::string& path, ModelInput& in, std::string& err) {
+bool applySetting(Value& root, const std::string& setting,
+  std::string& err) {
+  size_t eq = setting.find('=');
+  std::string path = trim(setting.substr(0, eq));
+  if (eq == std::string::npos || path.empty()) {
+    err = "setting '" + setting + "' is not path=value";
+    return false;
+  }
+  std::string where = "setting '" + setting + "'";
+  Value parsed;
+  if (!toml::parseText("v = " + setting.substr(eq + 1), where, parsed,
+      err) || parsed.fields.size() != 1) {
+    if (err.empty())
+      err = where + ": not one TOML value";
+    return false;
+  }
+  Value value = parsed.fields.front().second;
+  // Walk the path: names separated by '.', each with indices [n]
+  Value* cur = &root;
+  size_t pos = 0;
+  while (true) {
+    size_t end = path.find('.', pos);
+    std::string part = path.substr(pos, end == std::string::npos ?
+      std::string::npos : end - pos);
+    size_t br = part.find('[');
+    std::string name = trim(part.substr(0, br));
+    if (name.empty() || !cur->isTable()) {
+      err = where + ": '" + path.substr(0, pos + part.size()) +
+        "' does not name a key of a table";
+      return false;
+    }
+    bool last = end == std::string::npos;
+    Value* next = cur->find(name);
+    if (!next) {
+      if (!last || br != std::string::npos) {
+        err = where + ": no '" + name + "' in the run file";
+        return false;
+      }
+      cur->fields.emplace_back(name, Value());
+      next = &cur->fields.back().second;
+    }
+    while (br != std::string::npos) {
+      size_t cl = part.find(']', br);
+      char* stop = nullptr;
+      std::string num = cl == std::string::npos ? "" :
+        part.substr(br + 1, cl - br - 1);
+      long k = std::strtol(num.c_str(), &stop, 10);
+      if (num.empty() || *stop != '\0' || k < 1 || !next->isArray() ||
+          k > (long)next->items.size()) {
+        err = where + ": '" + part.substr(0, cl == std::string::npos ?
+          std::string::npos : cl + 1) + "': no element [" + num + "] (" +
+          (next->isArray() ? std::to_string(next->items.size()) +
+          " there, counted from 1" : "not an array") + ")";
+        return false;
+      }
+      next = &next->items[k - 1];
+      br = part.find('[', cl);
+    }
+    if (last) {
+      value.file = where;
+      value.line = 1;
+      *next = value;
+      return true;
+    }
+    cur = next;
+    pos = end + 1;
+  }
+}
+
+namespace {
+
+/// Value as text, without file and line
+void canonical(const Value& v, std::string& out) {
+  out += (char)('0' + (int)v.kind);
+  out += v.text;
+  out += '\x1f';
+  if (v.isArray()) {
+    out += std::to_string(v.items.size()) + (v.tableArray ? "T" : "A");
+    for (const Value& e : v.items)
+      canonical(e, out);
+  }
+  if (v.isTable()) {
+    out += std::to_string(v.fields.size()) + "{";
+    for (const auto& f : v.fields) {
+      out += f.first;
+      out += '=';
+      canonical(f.second, out);
+    }
+  }
+  out += '\x1e';
+}
+
+} // namespace
+
+bool runFingerprint(const std::string& path,
+  const std::vector<std::string>& settings, uint64_t& hash,
+  std::string& err) {
+  Value root;
+  if (!toml::parseFile(path, root, err))
+    return false;
+  for (const std::string& setting : settings)
+    if (!applySetting(root, setting, err))
+      return false;
+  auto drop = [](Value& t, const std::string& key) {
+    auto& f = t.fields;
+    f.erase(std::remove_if(f.begin(), f.end(),
+      [&](const std::pair<std::string, Value>& e) { return e.first == key; }),
+      f.end());
+  };
+  drop(root, "checkpoint");
+  drop(root, "output"); // The result is checked by its bytes
+  if (Value* time = root.find("time"))
+    if (time->isTable())
+      drop(*time, "step_count");
+  std::string text;
+  canonical(root, text);
+  hash = hashBytes(text.data(), text.size());
+  return true;
+}
+
+bool readRunFile(const std::string& path, ModelInput& in, std::string& err,
+  const std::vector<std::string>& settings) {
   if (!hasExtension(path, ".toml")) {
     err = "'" + path + "' is not a .toml file; STDSA run files are TOML "
       "files (see FILE_FORMATS.md)";
@@ -1273,6 +2147,9 @@ bool readRunFile(const std::string& path, ModelInput& in, std::string& err) {
   Value root;
   if (!toml::parseFile(path, root, err))
     return false;
+  for (const std::string& setting : settings)
+    if (!applySetting(root, setting, err))
+      return false;
   in = ModelInput();
   in.run_dir = runFolder(path);
   RunReader reader(in.run_dir, in);

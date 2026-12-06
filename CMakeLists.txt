@@ -45,6 +45,26 @@ elseif(ARMADILLO_LIBRARY)
   set(STDSA_EXTRA_LIBS ${ARMADILLO_LIBRARY})
 endif()
 
+# OpenMP (off by default): the erosion of each dispersion round and the
+# compaction of the columns run on several cores, with the same result
+# bytes as on one; the number of threads is OMP_NUM_THREADS. On the
+# example grids, and on a grid of 640 x 400 nodes, it is not faster: most
+# of the time goes into steps that must run in order (the channel profile,
+# the rounds of dispersion one after the other). Ensembles run their
+# members in parallel processes instead
+option(STDSA_OPENMP "Run independent grid loops in parallel (OpenMP)" OFF)
+if(STDSA_OPENMP)
+  if(APPLE AND NOT OpenMP_ROOT AND EXISTS /opt/homebrew/opt/libomp)
+    set(OpenMP_ROOT /opt/homebrew/opt/libomp)
+  endif()
+  find_package(OpenMP COMPONENTS CXX)
+  if(OpenMP_CXX_FOUND)
+    list(APPEND STDSA_EXTRA_LIBS OpenMP::OpenMP_CXX)
+  else()
+    message(STATUS "OpenMP not found: STDSA runs on one core")
+  endif()
+endif()
+
 ############################ Simulation library ############################
 
 file(GLOB STDSA_CORE_SOURCES CONFIGURE_DEPENDS

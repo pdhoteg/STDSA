@@ -27,8 +27,15 @@ Description
       4. dispersion: slope-driven dispersion of sediment
       5. channels: flow, erosion and deposition, then rework
       6. sheet flow: overland flow and its plumes
-      7. stream power: river incision and its deposits
-      8. growth: in-situ growth (carbonates, organic matter)
+      7. tides: tidal currents, erosion and settling
+      8. hillslope: soil creep and slope wash on the land
+      9. stream power: river incision and its deposits
+     10. growth: in-situ growth (carbonates, organic matter)
+     11. pelagic: pelagic and hemipelagic rain
+     12. slope failure: slumps, debris flows and turbidity currents
+     13. karst: dissolution of exposed soluble sediment
+     14. cementation: early marine and meteoric cementation
+     15. organic: organic carbon of the deposit (adds no thickness)
 
     A process is part of a run when its table is given with a non-zero
     factor (waves: any [[wave]] group).

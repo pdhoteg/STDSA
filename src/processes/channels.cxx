@@ -592,11 +592,10 @@ void advanceChannel(Grid& top, // top (updated)
   std::vector<Node> nodepath;
   pathToNodePath(path, nodepath);
   Vec profile(nodepath.size()); // Vertical profile
-  Vec profnew(nodepath.size()); // Copy
+  vector<float> ytie(nodepath.size()); // Flux through each tie
 
   buildProfile(top, nodepath, sealevel, profile);
-  
-  profnew = profile; // Save the previous profile
+
   float fact_joint = (duration_std / niter) * coeff * 0.5 / cellarea;
 
   for (int iter = 0; iter < niter; iter++) {
@@ -611,16 +610,23 @@ void advanceChannel(Grid& top, // top (updated)
 
     assert(!profile.empty());
     
-    // Process first node
-    profnew(0) += loadtotal * duration_std / niter;
-    // Process tie by tie
-    for (int i = 0; i < profile.size() - 1; i++) {
-      float ytrans = fact_joint * 0.5 * (profile(i) - profile(i + 1));
-      profnew(i) -= ytrans;
-      profnew(i + 1) += ytrans;
-    }
-
-    profile = profnew;
+    // Each tie takes the levels before this iteration: the flux of every
+    // tie first, then the new levels (same operations, in the same order
+    // for each node, as tie by tie)
+    float* p = profile.memptr();
+    int np = (int)profile.n_elem;
+    float* y = ytie.data();
+    double half = fact_joint * 0.5;
+    for (int i = 0; i < np - 1; i++)
+      y[i] = half * (p[i] - p[i + 1]);
+    // First node: the inflow, then its tie
+    p[0] += loadtotal * duration_std / niter;
+    if (np > 1)
+      p[0] -= y[0];
+    for (int i = 1; i < np - 1; i++)
+      p[i] = (p[i] + y[i - 1]) - y[i];
+    if (np > 1)
+      p[np - 1] += y[np - 2];
 
   } // for (int iter...)
 

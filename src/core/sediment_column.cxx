@@ -30,6 +30,7 @@ using namespace std;
 namespace stdsa {
 
 unsigned int SedColumn::nsed_ = 0;
+unsigned int SedColumn::ngroup_ = 1;
 vector<float> SedColumn::trans_;
 vector<int> SedColumn::iord_;
 
@@ -52,6 +53,7 @@ SedColumn::SedColumn(float totalthick, const Vec& fractions) {
 
 void SedColumn::resetSediments() {
   nsed_ = 0;
+  ngroup_ = 1;
   trans_.clear();
   iord_.clear();
 }
@@ -63,9 +65,17 @@ void SedColumn::setNumSediments(int nsed) {
   trans_.resize(nsed_);
   iord_.resize(nsed_);
   for (int is = 0; is < (int)nsed_; is++) {
-    trans_[is] = (float)(100.0 * dm::pow(2.0, is));
+    trans_[is] = (float)(100.0 * dm::pow(2.0, is / (int)ngroup_));
     iord_[is] = is;
   }
+  if (ngroup_ > 1)
+    makeIord();
+}
+
+void SedColumn::setGroupSize(int ngroup) {
+  assert(nsed_ == 0); // Before setNumSediments
+  assert(ngroup > 0);
+  ngroup_ = ngroup;
 }
 
 void SedColumn::setSedTransFromDiam(const Vec& diam) {
@@ -96,6 +106,25 @@ void SedColumn::scaleTrans(float factor) {
 
 // Selection sort by increasing transportability
 void SedColumn::makeIord() {
+  if (ngroup_ > 1) { // Grain classes, by the first copy of each
+    int nclass = (int)(nsed_ / ngroup_);
+    iord_.resize(nclass);
+    for (int i = 0; i < nclass; i++)
+      iord_[i] = i;
+    for (int i = 0; i < nclass; i++) {
+      float tmin = trans_[iord_[i] * ngroup_];
+      int imin = i;
+      for (int j = i + 1; j < nclass; j++) {
+        if (trans_[iord_[j] * ngroup_] < tmin) {
+          tmin = trans_[iord_[j] * ngroup_];
+          imin = j;
+        }
+      }
+      if (imin != i)
+        swap(iord_[i], iord_[imin]);
+    }
+    return;
+  }
   iord_.resize(nsed_);
   for (int i = 0; i < (int)nsed_; i++)
     iord_[i] = i;
@@ -292,6 +321,8 @@ float SedColumn::erodeThickness(float* load, float thickness) {
 }
 
 float SedColumn::remove(float* load, float& equiv) {
+  if (ngroup_ > 1)
+    return removeGroups(load, equiv);
   float transferred = 0;
   float* sedtop = sedTop();
   int ind = nsed_;
@@ -316,6 +347,8 @@ float SedColumn::remove(float* load, float& equiv) {
 }
 
 float SedColumn::deposit(float* load, float& equiv, float deposmax) {
+  if (ngroup_ > 1)
+    return depositGroups(load, equiv, deposmax);
   float transferred = 0;
   float* sedtop = sedTop();
 
@@ -378,6 +411,8 @@ float SedColumn::depositThickness(float* load, float& thickness,
     return transferred;
 
   float* sedtop = sedTop();
+  if (coarsefirst && ngroup_ > 1)
+    return depositThicknessGroups(load, thickness);
   if (coarsefirst) {
     for (int is = 0; is < (int)nsed_; is++) {
       if (load[is] <= 0)
@@ -444,6 +479,8 @@ void SedColumn::normalize(float* normfrac, const float* sed) {
 }
 
 float SedColumn::transMean(const float* sed) {
+  if (ngroup_ > 1)
+    return transMeanGroups(sed);
   vector<float> normfrac(nsed_);
   normalize(normfrac.data(), sed);
   float fnum = 1.0F; // Product of the transportabilities
@@ -454,6 +491,161 @@ float SedColumn::transMean(const float* sed) {
     for (int js = 0; js < (int)nsed_; js++) {
       if (js != is)
         term *= trans_[js];
+    }
+    fdenom += term;
+  }
+  if (fnum == 0)
+    return 0; // A transportability is 0
+  if (fdenom <= 0)
+    return 0; // All sed are 0
+  return fnum / fdenom;
+}
+
+/////////////////// Groups of copies of a grain class ///////////////////
+
+namespace {
+
+/// Sum of the copies of class k
+inline float classSum(const float* sed, int k, int g) {
+  float s = 0;
+  for (int t = 0; t < g; t++)
+    s += sed[k * g + t];
+  return s;
+}
+
+/// Move part (0..1) of each copy of class k from sedfm to sedto; return
+/// the thickness moved
+inline float movePart(float* sedto, float* sedfm, int k, int g, float part) {
+  float moved = 0;
+  for (int t = 0; t < g; t++) {
+    float x = sedfm[k * g + t] * part;
+    sedfm[k * g + t] -= x;
+    sedto[k * g + t] += x;
+    moved += x;
+  }
+  return moved;
+}
+
+/// Move all copies of class k from sedfm to sedto; return the thickness
+inline float moveAll(float* sedto, float* sedfm, int k, int g) {
+  float moved = 0;
+  for (int t = 0; t < g; t++) {
+    sedto[k * g + t] += sedfm[k * g + t];
+    moved += sedfm[k * g + t];
+    sedfm[k * g + t] = 0;
+  }
+  return moved;
+}
+
+} // namespace
+
+float SedColumn::removeGroups(float* load, float& equiv) {
+  int g = (int)ngroup_;
+  float transferred = 0;
+  float* sedtop = sedTop();
+  int ind = (int)iord_.size();
+  while (ind != 0 && equiv > 0) {
+    ind--;
+    int k = iord_[ind];
+    float tr = trans_[k * g];
+    float have = classSum(sedtop, k, g);
+    if (have / tr > equiv) { // Part
+      transferred -= movePart(load, sedtop, k, g, equiv * tr / have);
+      equiv = 0;
+      break;
+    }
+    else { // All
+      equiv -= have / tr;
+      transferred -= moveAll(load, sedtop, k, g);
+    }
+  }
+  return transferred;
+}
+
+float SedColumn::depositGroups(float* load, float& equiv, float deposmax) {
+  int g = (int)ngroup_;
+  int nclass = (int)(nsed_ / ngroup_);
+  float transferred = 0;
+  float* sedtop = sedTop();
+
+  float sumequiv = 0;
+  for (int k = 0; k < nclass; k++)
+    sumequiv += classSum(load, k, g) / trans_[k * g];
+  if (sumequiv <= 0)
+    return 0; // No load
+  if (equiv <= 0)
+    return 0; // Nothing to deposit
+
+  float fracdepo = equiv / sumequiv;
+  if (fracdepo < 1.0F) { // Part of the load
+    for (int k = 0; k < nclass; k++) {
+      float tr = trans_[k * g];
+      float have = classSum(load, k, g);
+      if (!(have > 0))
+        continue;
+      bool all = have / tr < equiv; // All of the class (times fracdepo)
+      float transk = all ? have * fracdepo : equiv * tr;
+      if (transferred + transk > deposmax)
+        transk = deposmax - transferred;
+      float moved = movePart(sedtop, load, k, g, transk / have);
+      transferred += moved;
+      equiv -= moved / tr;
+      if (!all)
+        break;
+    }
+    if (equiv < 0)
+      equiv = 0; // Rounding
+  }
+  else { // All of the load (limited by deposmax)
+    float totalload = sum(load);
+    float frac = 1.0F;
+    if (deposmax < totalload && totalload > 0)
+      frac = deposmax / totalload;
+    for (int is = 0; is < (int)nsed_; is++) {
+      equiv -= load[is] * frac / trans_[is];
+      sedtop[is] += load[is] * frac;
+      transferred += load[is] * frac;
+      load[is] *= 1.0F - frac;
+    }
+  }
+  return transferred;
+}
+
+float SedColumn::depositThicknessGroups(float* load, float& thickness) {
+  int g = (int)ngroup_;
+  int nclass = (int)(nsed_ / ngroup_);
+  float transferred = 0;
+  float* sedtop = sedTop();
+  for (int k = 0; k < nclass; k++) {
+    float have = classSum(load, k, g);
+    if (have <= 0)
+      continue;
+    if (thickness > have) { // All of this class
+      float moved = moveAll(sedtop, load, k, g);
+      thickness -= moved;
+      transferred += moved;
+    }
+    else { // Part of this class, then done
+      transferred += movePart(sedtop, load, k, g, thickness / have);
+      thickness = 0;
+      break;
+    }
+  }
+  return transferred;
+}
+
+float SedColumn::transMeanGroups(const float* sed) {
+  int g = (int)ngroup_;
+  int nclass = (int)(nsed_ / ngroup_);
+  float total = sum(sed);
+  float fnum = 1.0F; // Product of the transportabilities of the classes
+  float fdenom = 0;
+  for (int k = 0; k < nclass; k++) {
+    fnum *= trans_[k * g];
+    float term = total > 0 ? classSum(sed, k, g) / total : classSum(sed, k, g);
+    for (int j = 0; j < nclass; j++) {
+      if (j != k)
+        term *= trans_[j * g];
     }
     fdenom += term;
   }
