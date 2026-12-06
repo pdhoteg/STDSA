@@ -226,7 +226,9 @@ Things to try:
   and the `SYSTEMS_TRACT`, `ACCOMMODATION` and `A_TO_S` maps (example
   60).
 
-Every key is described in [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md). A
+The [user manual](docs/USER_MANUAL.md) goes through every process and
+structural regime with its example. Every key is described in
+[docs/FILE_FORMATS.md](docs/FILE_FORMATS.md). A
 wrong key, type or map size stops the run with the file, line and reason.
 
 Several run files can be given at once (`build/STDSA a.toml b.toml`); they run
@@ -327,12 +329,15 @@ src/
 examples/             60 example runs and their scripts
 tests/                ctest script
 docs/
+  USER_MANUAL.md      worked examples of every process and regime
   FILE_FORMATS.md     run files, maps, results, export, SEG-Y, LAS
   ARCHITECTURE.md     code layout, main classes, building, checking
 ```
 
 ## Documentation
 
+- [docs/USER_MANUAL.md](docs/USER_MANUAL.md): how to build, run and read
+  models, with a worked example for every process and structural regime.
 - [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md): every run-file key, maps,
   surfaces and import, faults, result files and export.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the code is organised,
