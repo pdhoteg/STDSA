@@ -1,0 +1,73 @@
+# Pinnacle depth imaging: reefs seen in time and in depth
+# Analog: seismic imaging of Silurian pinnacle reefs (Michigan Basin) and Miocene build-ups (Central Luconia, Sarawak), where fast carbonate over slow mud pulls up the reflections below
+# Run from the repository folder:
+#   build/STDSA examples/61_pinnacle_depth_imaging/run.toml
+
+title = "Pinnacle depth imaging: reefs seen in time and in depth"
+output = "examples/61_pinnacle_depth_imaging/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/61_pinnacle_depth_imaging/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02, 1]  # mm
+base_fractions = [0, 0.3, 0.7, 0]
+
+[time]
+start = 0
+step_duration = 2  # ka
+step_count = 60  # 120 ka in all
+sealevel = 0  # m
+sealevel_curve = { include = "examples/61_pinnacle_depth_imaging/curves/sealevel.toml" }
+
+[[dispersion]]
+factor = 0.02  # m2/ka
+level_curve = { include = "examples/61_pinnacle_depth_imaging/curves/disp_level.toml" }
+
+[[growth]]
+factor = 2  # m/ka
+sed_id = 4
+level_curve = { include = "examples/61_pinnacle_depth_imaging/curves/carb_level.toml" }
+map = "examples/61_pinnacle_depth_imaging/maps/reef_seeds.grid"
+
+[compaction]
+porosity = [0.4, 0.45, 0.7, 0.3]  # at the surface, per sediment
+decay_length = [2000, 1500, 500, 1500]  # m, depth where the porosity falls to 1/e
+
+[synthetic]  # after the run: synthetic seismic
+matrix_velocity = [5500, 5500, 3500, 6000]  # m/s, per sediment
+grain_density = [2650, 2650, 2700, 2710]  # kg/m3
+fluid_velocity = 1500  # m/s, pore water and sea
+fluid_density = 1030  # kg/m3
+basement_velocity = 2400  # m/s, older shelf deposits
+basement_density = 2100  # kg/m3
+frequency = 30  # Hz, Ricker peak
+sample_interval = 1  # ms
+well_step = 0.1  # m
+
+[depth_migration]  # PSPI: depth step and the rest by default
+velocity_scale = 1  # migration velocity / true velocity
+
+[[seismic]]  # dip line through three pinnacles
+file = "dip_line.sgy"
+y = 5000  # m: the row nearest to it
+depth_migration = true  # also _zero_offset, _depth, _velocity
+
+[[seismic]]  # cube around the middle pinnacle
+file = "cube.sgy"
+x = [6000, 9000]
+y = [3500, 6500]
+depth_migration = true
+
+[[well]]
+name = "W1_pinnacle"
+x = 7500
+y = 5000
+
+[[well]]
+name = "W2_ramp"
+x = 9500
+y = 5000

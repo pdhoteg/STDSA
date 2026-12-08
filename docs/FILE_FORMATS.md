@@ -94,7 +94,8 @@ and `nan` are not supported. A key given twice is an error.
 | `[compaction]` `porosity`, `decay_length` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
 | `[synthetic]` `matrix_velocity`, `grain_density`, `porosity`, `decay_length`, `fluid_velocity`, `fluid_density`, `basement_velocity`, `basement_density`, `replacement_velocity`, `datum`, `frequency`, `sample_interval`, `length`, `well_step` | synthetic seismic and wells after the last step, one table (section 4n): `matrix_velocity` (m/s, one value or one per sediment; required), `grain_density` (kg/m3, default 2650), `porosity` and `decay_length` (per sediment; default those of `[compaction]`, required without it; no `decay_length`: constant porosity), `fluid_velocity` 1500 m/s and `fluid_density` 1030 kg/m3 (pore water and sea), `basement_velocity` 4500 m/s and `basement_density` 2600 kg/m3, `replacement_velocity` 2000 m/s (above sea level), `datum` (elevation of time zero, m; default the highest of the final surface and sea level), `frequency` (Ricker peak, Hz, default 30), `sample_interval` (ms, default 2, at most 65), `length` (ms; 0, the default: to the deepest basement plus the wavelet), `well_step` (m, default 0.5) |
-| `[[seismic]]` `file`, `x`, `y`, `every` | a synthetic seismic line or volume, one table each (needs `[synthetic]`): `file` (`.sgy` or `.segy`, in the folder of the result; required), `x`, `y` (m from the grid origin: a number for the nearest node line, `[min, max]`; absent: the whole grid), `every` (every n-th node, default 1) |
+| `[[seismic]]` `file`, `x`, `y`, `every`, `depth_migration` | a synthetic seismic line or volume, one table each (needs `[synthetic]`): `file` (`.sgy` or `.segy`, in the folder of the result; required), `x`, `y` (m from the grid origin: a number for the nearest node line, `[min, max]`; absent: the whole grid), `every` (every n-th node, default 1), `depth_migration` (true: also the zero-offset section, its PSPI depth migration and the velocities in depth, section 4n; default false) |
+| `[depth_migration]` `depth_step`, `depth`, `velocity_scale`, `reference_spacing`, `max_references`, `padding`, `max_frequency` | settings of the PSPI depth migration of the `[[seismic]]` tables with `depth_migration = true`, one table (needs `[synthetic]`; all optional): `depth_step` (m; default a quarter of the shortest wavelength, Vmin/(4 fmax), rounded down to the mm), `depth` (m below the datum; default the deepest basement plus the wavelet), `velocity_scale` (migration velocity / true velocity, default 1), `reference_spacing` (relative velocity step between the reference velocities, default 0.05), `max_references` (most reference velocities in a depth step, 1–64, default 8), `padding` (extra zero traces, a fraction of the section, 0–4, default 0.25), `max_frequency` (Hz; default where the Ricker spectrum falls to 10⁻³ of its peak, about 3.2 f) |
 | `[[well]]` `name`, `x`, `y`, `file` | a synthetic well log at the node nearest to `x`, `y` (m from the grid origin; required), one table each (needs `[synthetic]`): `name` (required), `file` (`.las`, in the folder of the result; default `<name>.las`) |
 | `[provenance]` `basement`, `channel`, `growth`, `pelagic`, `bedrock_unit` | provenance tracking, one table (section 4o): the names of the sources (letters, digits and `_`, at most 24; the same name in two places is one source). `basement` (default `"basement"`) the basement, the initial deposits and what is eroded from them; `channel` one name, or one per channel source (all `[[channel]]` groups, in file order; default `channel1`, `channel2`, ...); `growth` one name, or one per `[[growth]]` group (default `"growth"`); `pelagic` (default `"pelagic"`) the pelagic and hemipelagic rain; `bedrock_unit` one name, or one per `[[bedrock_unit]]` (default the `basement` name; a unit with its own name needs its own `fractions`). Not with `continue_from` |
 | `[[facies]]` `name`, `water_depth`, `sediments`, `fraction`, `thickness`, `net` | facies classification, one table per class, in order (section 4p): `name` (required; no spaces, commas or slashes), `water_depth` `[min, max]` (m below sea level at the end of the step; negative above it), `sediments` and `fraction` `[min, max]` (part of the deposit made of those grain classes, 1 = SED1, ...; given together), `thickness` `[min, max]` (m, the deposit of the step), `net = true` (a net, reservoir facies; default false). A rule not given always holds; the first class whose rules hold is taken |
@@ -916,6 +917,73 @@ then lists the classes as `FAC1`, `FAC2`, ... with their names). Null:
 −999.25.
 
 Example: `52_synthetic_seismic_margin`.
+
+**Zero-offset modelling and depth migration.** With `depth_migration =
+true` a `[[seismic]]` table also writes, next to its file,
+`<name>_zero_offset.sgy`, `<name>_depth.sgy` and `<name>_velocity.sgy`
+(`src/model/pspi.cxx`). The section (or volume) is sampled every
+`depth_step` metres down from the datum; each depth step of each trace
+gets the mean slowness of what lies in it (replacement velocity above
+sea level, water, the layers, the basement), so that vertical times are
+those of the convolution trace, and the reflectors of the trace are put
+at their depths.
+
+- **Zero-offset section** (exploding reflector): at time zero every
+  reflector sends up its reflection coefficient times the wavelet; the
+  wave field goes up at half the velocity (one-way times are then
+  two-way times) and is recorded at the datum. Unlike the convolution
+  trace (vertical rays only) it has the diffractions of edges and steep
+  flanks and the true time geometry of dipping and curved reflectors.
+  Where the layers are flat both are the same.
+- **Depth image** (`_depth`): the zero-offset section continued down
+  again, with the velocities times `velocity_scale`, and imaged at time
+  zero: a reflector comes out at its depth with its reflection
+  coefficient as amplitude, the wavelet stretched into depth. Velocity
+  pull-ups and push-downs of the time section are gone; with
+  `velocity_scale` ≠ 1 the image is too deep (above 1) or too shallow.
+- **Velocities** (`_velocity`): the true interval velocity of each depth
+  step (m/s), not scaled.
+
+Both directions use **PSPI** (phase shift plus interpolation; Gazdag and
+Sguazzero 1984), one frequency at a time, over each depth step dz:
+
+| Step | |
+|---|---|
+| thin lens | P(x) · e^(∓iω 2 s(x) dz), s(x) the slowness of each trace |
+| phase shift | Fourier transform over x (and y); for each reference slowness s_j: e^(∓i (k_z,j − 2ω s_j) dz), k_z,j = √((2ω s_j)² − k²); evanescent waves (k > 2ω s_j) removed; inverse transform |
+| interpolation | each trace: linear in slowness between the two references around its own |
+
+The references are spaced evenly in slowness between the least and the
+greatest slowness of the depth step, at most `reference_spacing` apart
+in relative velocity and at most `max_references` of them (a step with
+one velocity needs one: the exact phase shift). The traces are padded
+with zero traces to a power of two at least (1 + `padding`) times their
+number, and the field is damped in the padding at each step so that
+waves leaving the section do not come back in on the other side; the
+time axis is padded to a power of two at least twice the trace length.
+The wavelet spectrum is that of the Ricker wavelet, (2/√π) f'²/f³
+e^(−(f'/f)²); frequencies up to `max_frequency` are used (and below the
+Nyquist frequency of `sample_interval`). The traces of the depth files
+have `depth` / `depth_step` + 1 samples; their sample interval field
+holds `depth_step` in mm (the textual header says so). Limits: one-way
+wave equation (no multiples, no turning waves), zero offset, spatial
+aliasing where dips are steeper than about asin(V / (4 fmax Δx)) with Δx
+the trace spacing (the grid's `cellside` times `every`). The frequencies
+run at the same time in an OpenMP build (`-DSTDSA_OPENMP=ON`), with the
+same result.
+
+```toml
+[depth_migration]          # optional: the defaults suit most runs
+velocity_scale = 1
+
+[[seismic]]
+file = "dip_line.sgy"
+y = 5000
+depth_migration = true     # also dip_line_zero_offset.sgy, _depth, _velocity
+```
+
+Example: `61_pinnacle_depth_imaging` (velocity pull-up under carbonate
+pinnacles in time, flat again in depth; a dip line and a 3-D cube).
 
 ## 4o. Provenance
 

@@ -583,7 +583,7 @@ bool RunReader::read(Value root) {
     "export_every", "continue_from", "grid", "bathymetry", "sediments",
     "time", "initial_tectonics", "structure", "flexure", "thermal",
     "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
-    "synthetic", "seismic", "well", "provenance", "facies", "checkpoint",
+    "synthetic", "seismic", "depth_migration", "well", "provenance", "facies", "checkpoint",
     "stability", "budget", "sequence",
     "wave_currents", "compaction", "dispersion", "growth",
     "channel", "wave", "tectonics", "fault", "sheet_flow", "tide"};
@@ -1393,10 +1393,31 @@ bool RunReader::readSynthetic(const Value& root) {
       return fail(v, std::string(what) + " = [min, max] with max < min");
     return true;
   };
-  if (!readGroups(root, "seismic", {"file", "x", "y", "every"}, "file",
+  if ((x = root.find("depth_migration"))) {
+    Value t;
+    if (!single(*x, "depth_migration", {"depth_step", "depth",
+        "velocity_scale", "reference_spacing", "max_references", "padding",
+        "max_frequency"}, t))
+      return false;
+    DepthMigrationInput& dm = sy.migration;
+    const std::pair<const char*, float*> nums[] = {
+      {"depth_step", &dm.depth_step}, {"depth", &dm.depth},
+      {"velocity_scale", &dm.velocity_scale},
+      {"reference_spacing", &dm.reference_spacing},
+      {"max_references", &dm.max_references}, {"padding", &dm.padding},
+      {"max_frequency", &dm.max_frequency}};
+    for (const auto& k : nums)
+      if ((x = t.find(k.first)) && !number(*x, k.first, *k.second))
+        return false;
+    if (!sy.on)
+      return fail(t, "[depth_migration] needs a [synthetic] table");
+  }
+  if (!readGroups(root, "seismic", {"file", "x", "y", "every",
+      "depth_migration"}, "file",
       [&](size_t n) { sy.seismic.resize(n); },
       [&](const Value& t, size_t i) {
         SeismicSection& s = sy.seismic[i];
+        float mig = 0;
         if (!text(*t.find("file"), "file", s.file))
           return false;
         if (!hasExtension(s.file, ".sgy") && !hasExtension(s.file, ".segy"))
@@ -1406,7 +1427,9 @@ bool RunReader::readSynthetic(const Value& root) {
         s.has_y = t.find("y") != nullptr;
         return (!s.has_x || range(*t.find("x"), "x", s.x0, s.x1)) &&
           (!s.has_y || range(*t.find("y"), "y", s.y0, s.y1)) &&
-          (!(x = t.find("every")) || number(*x, "every", s.every));
+          (!(x = t.find("every")) || number(*x, "every", s.every)) &&
+          (!(x = t.find("depth_migration")) || flag(*x, "depth_migration",
+            mig)) && ((s.depth_migration = mig > 0), true);
       }))
     return false;
   if (!readGroups(root, "well", {"name", "x", "y", "file"}, "name",

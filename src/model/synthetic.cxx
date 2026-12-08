@@ -24,6 +24,7 @@ Description
 #include "../core/detmath.h"
 #include "../io/seismic_files.h"
 #include "facies.h"
+#include "pspi.h"
 #include "provenance.h"
 
 #include <algorithm>
@@ -51,9 +52,10 @@ struct Layer {
   double t = 0; // Two-way time of its top (s)
 };
 
-/// Interface: two-way time (s) and reflection coefficient
+/// Interface: two-way time (s), reflection coefficient and depth below
+/// the datum (m)
 struct Spike {
-  double t, r;
+  double t, r, d;
 };
 
 double raymer(double phi, double vm, double vf) {
@@ -166,14 +168,16 @@ struct Model {
     // Above the deposit: the sea, or on land the first layer itself
     double above = top < run.sealevel ? iw :
       (ls.empty() ? ib : ls.front().rho * ls.front().v);
+    double d0 = datum - top;
     for (const Layer& l : ls) {
       double i = l.rho * l.v;
       if (i != above)
-        out.push_back({l.t, (i - above) / (i + above)});
+        out.push_back({l.t, (i - above) / (i + above), d0 + l.z});
       above = i;
     }
+    double base = ls.empty() ? 0 : ls.back().z + ls.back().h;
     if (ib != above)
-      out.push_back({tbase, (ib - above) / (ib + above)});
+      out.push_back({tbase, (ib - above) / (ib + above), d0 + base});
   }
 
   double amplitude(const std::vector<Spike>& sp, double t) const {
@@ -228,6 +232,215 @@ std::string fixed(double v, int prec) {
   char buf[64];
   std::snprintf(buf, sizeof(buf), "%.*f", prec, v);
   return buf;
+}
+
+/// Two-way time below the datum of one column: slowness intervals from
+/// the datum down (the last, the basement, unbounded)
+struct TimeDepth {
+  std::vector<double> z, t, s; // Top depth, its time, slowness
+
+  TimeDepth(const Model& m, int ix, int iy, const std::vector<Layer>& ls) {
+    const SyntheticInput& in = m.in;
+    double top = (*m.run.top)(ix, iy), sea = m.run.sealevel;
+    double rep = std::max(0.0, m.datum - std::max(sea, top));
+    double flu = std::max(0.0, std::min(m.datum, sea) - top);
+    double zz = 0, tt = 0;
+    auto add = [&](double h, double sl) {
+      z.push_back(zz);
+      t.push_back(tt);
+      s.push_back(sl);
+      zz += h;
+      tt += 2 * h * sl;
+    };
+    if (rep > 0)
+      add(rep, 1.0 / in.replacement_velocity);
+    if (flu > 0)
+      add(flu, 1.0 / in.fluid_velocity);
+    for (const Layer& l : ls)
+      add(l.h, 1.0 / l.v);
+    add(0, 1.0 / in.basement_velocity);
+  }
+
+  double at(double d) const {
+    size_t i = std::upper_bound(z.begin(), z.end(), d) - z.begin();
+    i = i == 0 ? 0 : i - 1;
+    return t[i] + 2 * (d - z[i]) * s[i];
+  }
+};
+
+/// Zero-offset section, PSPI depth migration and velocities in depth of
+/// a [[seismic]] region (rows y0-y1, columns x0-x1, every n-th)
+bool migrateSection(const Model& m, const SeismicSection& sec, int x0,
+    int x1, int y0, int y1, int every, int ns, const std::string& base,
+    const std::string& ext, std::ostream& log) {
+  const SyntheticInput& in = m.in;
+  const DepthMigrationInput& dmi = in.migration;
+  const SyntheticRun& run = m.run;
+  PspiModel pm;
+  pm.nx = (x1 - x0) / every + 1;
+  pm.ny = (y1 - y0) / every + 1;
+  pm.dx = pm.dy = run.cellside * every;
+  int ncol = pm.nx * pm.ny;
+  std::vector<TimeDepth> td;
+  std::vector<std::vector<Spike>> spikes(ncol);
+  std::vector<Layer> ls;
+  double tb, vmin = std::numeric_limits<double>::max(), dmax = 0;
+  for (int iy = y0, c = 0; iy <= y1; iy += every)
+    for (int ix = x0; ix <= x1; ix += every, c++) {
+      if ((*run.top)(ix, iy) > m.datum + 1e-3) {
+        log << "ERROR: [[seismic]] '" << sec.file << "': depth migration "
+          "needs the datum at or above the surface (" << fixed(m.datum, 2) <<
+          " m, surface " << fixed((*run.top)(ix, iy), 2) << " m at column " <<
+          ix + 1 << ", row " << iy + 1 << ")" << std::endl;
+        return false;
+      }
+      m.layers(ix, iy, ls, tb);
+      m.spikes(ix, iy, ls, tb, spikes[c]);
+      td.emplace_back(m, ix, iy, ls);
+      const TimeDepth& p = td.back();
+      for (size_t i = 0; i < p.s.size(); i++)
+        if (i + 1 == p.s.size() || p.z[i + 1] > p.z[i])
+          vmin = std::min(vmin, 1.0 / p.s[i]);
+      dmax = std::max(dmax, p.z.back());
+    }
+  double fmax = dmi.max_frequency > 0 ? dmi.max_frequency :
+    rickerMaxFrequency(in.frequency);
+  fmax = std::min(fmax, 500.0 / in.sample_interval);
+  double dz = dmi.depth_step;
+  if (!(dz > 0)) {
+    dz = vmin / (4 * fmax);
+    dz = std::max(0.001, std::floor(dz * 1000) / 1000);
+  }
+  double half = std::sqrt(kWaveletCut) / (kPi * in.frequency);
+  double depth = dmi.depth > 0 ? dmi.depth :
+    dmax + half * in.basement_velocity / 2;
+  int nz = (int)std::ceil(depth / dz - 1e-9) + 1;
+  if (nz > 65535) {
+    log << "ERROR: [[seismic]] '" << sec.file << "': " << nz << " depth "
+      "samples (at most 65535): raise depth_step" << std::endl;
+    return false;
+  }
+  pm.nz = nz;
+  pm.dz = dz;
+  pm.slowness.resize((size_t)nz * ncol);
+  pm.reflectors.resize(ncol);
+  int dropped = 0;
+  for (int c = 0; c < ncol; c++) {
+    const TimeDepth& p = td[c];
+    double t0 = 0;
+    for (int k = 0; k < nz; k++) {
+      double t1 = p.at((k + 1) * dz);
+      pm.slowness[(size_t)k * ncol + c] = (t1 - t0) / (2 * dz);
+      t0 = t1;
+    }
+    for (const Spike& x : spikes[c]) {
+      int k = (int)std::floor(x.d / dz);
+      if (k >= nz) {
+        dropped++;
+        continue;
+      }
+      pm.reflectors[c].push_back({k, p.at(x.d) - p.at(k * dz), x.r});
+    }
+  }
+  PspiSettings ps;
+  ps.dt = in.sample_interval * 1e-3;
+  ps.ns = ns;
+  ps.frequency = in.frequency;
+  ps.max_frequency = fmax;
+  ps.velocity_scale = dmi.velocity_scale;
+  ps.reference_spacing = dmi.reference_spacing;
+  ps.max_references = (int)dmi.max_references;
+  ps.padding = dmi.padding;
+  PspiResult r;
+  pspiModelAndMigrate(pm, ps, r);
+
+  auto traces = [&](const std::vector<float>& v, int n) {
+    std::vector<SegyTrace> out;
+    for (int iy = y0, c = 0; iy <= y1; iy += every)
+      for (int ix = x0; ix <= x1; ix += every, c++) {
+        SegyTrace t;
+        t.inline_no = iy + 1;
+        t.crossline_no = ix + 1;
+        m.world(ix, iy, t.x, t.y);
+        t.elevation = (*run.top)(ix, iy);
+        t.samples.assign(v.begin() + (size_t)c * n,
+          v.begin() + (size_t)(c + 1) * n);
+        out.push_back(std::move(t));
+      }
+    return out;
+  };
+  std::vector<float> vel((size_t)ncol * nz);
+  for (int c = 0; c < ncol; c++)
+    for (int k = 0; k < nz; k++)
+      vel[(size_t)c * nz + k] =
+        (float)(1.0 / pm.slowness[(size_t)k * ncol + c]);
+  std::vector<std::string> common = {
+    "DATUM ELEVATION " + fixed(m.datum, 2) + " M, SEA LEVEL " +
+      fixed(run.sealevel, 2) + " M",
+    "INLINE = GRID ROW (BYTES 189-192), CROSSLINE = GRID COLUMN (193-196)",
+    "CDP X, Y (BYTES 181-188): WORLD COORDINATES (M), SCALAR -100",
+    "SURFACE ELEVATION (BYTES 45-48), SCALAR -100",
+    "GRID CELL SIDE " + fixed(run.cellside, 2) + " M, ROTATION " +
+      fixed(run.rotation, 2) + " DEG, EVERY " + std::to_string(every),
+    "SAMPLES: IEEE FLOAT (FORMAT 5), BIG-ENDIAN",
+    "TRACES: " + std::to_string(ncol)};
+  auto depthText = [&](const std::string& what) {
+    std::vector<std::string> t = {what,
+      "DEPTH SAMPLES: " + std::to_string(nz) + " EVERY " + fixed(dz, 3) +
+        " M DOWN FROM THE DATUM",
+      "SAMPLE INTERVAL FIELD (BYTES 3217-3218, 117-118) IN MM"};
+    t.insert(t.end(), common.begin(), common.end());
+    return t;
+  };
+  std::vector<std::string> zoText = {
+    "STDSA ZERO-OFFSET SECTION: EXPLODING REFLECTOR, ONE-WAY WAVE",
+    "EQUATION (PSPI), NO MULTIPLES, NO TRANSMISSION LOSS",
+    "ZERO-PHASE RICKER WAVELET, PEAK FREQUENCY " + fixed(in.frequency, 1) +
+      " HZ, UP TO " + fixed(fmax, 1) + " HZ",
+    "SAMPLE INTERVAL " + fixed(in.sample_interval, 3) + " MS, " +
+      std::to_string(ns) + " SAMPLES, TIME ZERO AT THE DATUM"};
+  zoText.insert(zoText.end(), common.begin(), common.end());
+  std::vector<std::string> imText = depthText(
+    "STDSA PSPI DEPTH MIGRATION OF THE ZERO-OFFSET SECTION");
+  imText.insert(imText.begin() + 1, "MIGRATION VELOCITY = TRUE VELOCITY x " +
+    fixed(dmi.velocity_scale, 3) + ", " + std::to_string(r.most_references) +
+    " REFERENCE VELOCITIES AT MOST");
+  std::vector<std::string> vText = depthText(
+    "STDSA INTERVAL VELOCITY IN DEPTH (M/S), TRUE (NOT SCALED)");
+  struct Out {
+    std::string path;
+    const std::vector<std::string>* text;
+    double si;
+    std::vector<SegyTrace> tr;
+  };
+  Out outs[] = {
+    {base + "_zero_offset" + ext, &zoText, in.sample_interval,
+      traces(r.zero_offset, ns)},
+    {base + "_depth" + ext, &imText, dz, traces(r.image, nz)},
+    {base + "_velocity" + ext, &vText, dz, traces(vel, nz)}};
+  bool ok = true;
+  std::string err;
+  for (Out& o : outs) {
+    std::vector<std::string> text = *o.text;
+    text.resize(39);
+    text.push_back("END TEXTUAL HEADER");
+    if (!writeSegy(o.path, text, o.si, o.tr, err)) {
+      log << "ERROR: " << err << std::endl;
+      ok = false;
+    }
+  }
+  log << "  depth migration (PSPI): " << nz << " depth samples of " <<
+    fixed(dz, 3) << " m, " << r.frequencies << " frequencies up to " <<
+    fixed(fmax, 1) << " Hz, up to " << r.most_references << " reference "
+    "velocities, velocity scale " << dmi.velocity_scale << ", " <<
+    r.padded_x << " x " << r.padded_y << " padded columns" << std::endl;
+  if (dropped)
+    log << "  WARNING: " << dropped << " reflector(s) below the depth "
+      "of the migration (" << fixed((nz - 1) * dz, 1) << " m) left out" <<
+      std::endl;
+  for (const Out& o : outs)
+    log << "  seismic '" << o.path << "'" << std::endl;
+  return ok;
 }
 
 } // namespace
@@ -298,6 +511,18 @@ bool setupSynthetic(SyntheticInput& in, const Vec& comp_porosity,
         "number, 1 or more" << std::endl;
       return false;
     }
+  const DepthMigrationInput& dm = in.migration;
+  if (dm.depth_step < 0 || dm.depth < 0 || !(dm.velocity_scale > 0) ||
+      !(dm.reference_spacing > 0) || !(dm.max_references >= 1) ||
+      dm.max_references != std::floor(dm.max_references) ||
+      dm.max_references > 64 || dm.padding < 0 || dm.padding > 4 ||
+      dm.max_frequency < 0) {
+    log << "ERROR: [depth_migration] depth_step, depth and max_frequency 0 "
+      "or more, velocity_scale and reference_spacing above 0, "
+      "max_references a whole number from 1 to 64, padding from 0 to 4" <<
+      std::endl;
+    return false;
+  }
   if (in.seismic.empty() && in.wells.empty())
     log << "WARNING: [synthetic] without [[seismic]] or [[well]]: nothing "
       "is written" << std::endl;
@@ -378,6 +603,13 @@ bool writeSynthetics(const SyntheticInput& in, const SyntheticRun& run,
     log << "  seismic '" << path << "': " << traces.size() << " trace(s), "
       "rows " << y0 + 1 << "-" << y1 + 1 << ", columns " << x0 + 1 << "-" <<
       x1 + 1 << std::endl;
+    if (s.depth_migration) {
+      std::filesystem::path p(path);
+      std::string ext = p.extension().string();
+      std::string base = (p.parent_path() / p.stem()).string();
+      if (!migrateSection(m, s, x0, x1, y0, y1, every, ns, base, ext, log))
+        ok = false;
+    }
   }
 
   // Step that laid each layer down: the first step k whose deposit (the

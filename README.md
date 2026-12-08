@@ -38,7 +38,7 @@ stratigraphy that can be cut, mapped and exported.
 | Sea level | any sea-level curve; runs can also go forward into the future |
 | Ensembles and sensitivity | one run file run many times with some of its values changed (Latin hypercube, grid, Morris or a list), run several at a time; measures of each member (thickness, volume, sand fraction, net-to-gross, shoreline, misfit to an observed isopach or horizon) and which values they depend on most (Morris mu* and sigma, rank correlation) |
 | Calibration | the values that fit observations best (targets: measures with an observed value and sigma, e.g. wells, shoreline, isopach and horizon maps), found by a Nelder–Mead simplex search whose trial runs run together |
-| Synthetic seismic and wells | after the run, the deposits turned into porosity, velocity and density (rock physics per sediment), and written as synthetic seismic lines or volumes (SEG-Y, normal incidence, Ricker wavelet) and well logs (LAS: porosity, velocity, density, impedance, age, lithology and the synthetic trace) to compare with real seismic and wells |
+| Synthetic seismic and wells | after the run, the deposits turned into porosity, velocity and density (rock physics per sediment), and written as synthetic seismic lines or volumes (SEG-Y, normal incidence, Ricker wavelet) and well logs (LAS: porosity, velocity, density, impedance, age, lithology and the synthetic trace) to compare with real seismic and wells; optionally also the zero-offset section (exploding reflector, with diffractions) and its PSPI depth migration, with a velocity error if wanted |
 | Facies, net-to-gross and sand bodies | the deposit of every step classed by user rules (grain fractions, water depth, bed thickness) into named facies; net-to-gross, net thickness and connected sand bodies after the run (the part of the net in the largest body), facies logs in the synthetic wells |
 | Checkpoints and restarts | the full state of a run written at chosen steps; a stopped run continues from any of them, or a finished one runs on to a later time, with the same result byte for byte as a run without a stop |
 | Stability control | every run records how many increments each explicit scheme (dispersion, hillslope, salt, sheet flow, stream power, growth, tides, slope failure) needed and used, the diffusion number it reached against its explicit limit and the calls cut short by a cap, and warns at the end; `[stability]` sets the largest diffusion number of an increment, raises the caps, or stops the run when a cap is reached |
@@ -100,7 +100,8 @@ Run it without arguments to see its usage.
 
 `-DSTDSA_OPENMP=ON` builds with OpenMP (on macOS `brew install libomp`):
 some grid loops then run on several cores with the same results, but on
-grids of the examples' size it is not faster. An ensemble runs several
+grids of the examples' size it is not faster; the depth migration of
+`[[seismic]]` (its frequencies) does run many times faster. An ensemble runs several
 members at a time (`threads` in its ensemble file).
 
 ## Tutorial
@@ -224,7 +225,9 @@ Things to try:
   (example 58);
 - add `[sequence]` for the systems tract of each step, the key surfaces
   and the `SYSTEMS_TRACT`, `ACCOMMODATION` and `A_TO_S` maps (example
-  60).
+  60);
+- add `depth_migration = true` to a `[[seismic]]` table for its
+  zero-offset section and PSPI depth image (example 61).
 
 The [user manual](docs/USER_MANUAL.md) goes through every process and
 structural regime with its example. Every key is described in
@@ -271,7 +274,7 @@ check:
 | Eroding land | cuesta scarp retreat |
 | Sea level | forced regression · transgression · highstand–lowstand cycles · incised valley fill |
 | Ensembles and calibration | delta supply ensemble (what moves the shoreline) · delta calibration (supply, subsidence and sea level from observations) |
-| Seismic and wells | synthetic seismic margin (shelf-margin clinoforms in SEG-Y lines and LAS wells) |
+| Seismic and wells | synthetic seismic margin (shelf-margin clinoforms in SEG-Y lines and LAS wells) · pinnacle depth imaging (velocity pull-up under reefs in time, removed by PSPI depth migration) |
 | Provenance | rift provenance fans (footwall fans, axial river and dip-slope stream tracked in the fill of a half-graben) |
 | Facies and net-to-gross | shoreface facies cycles (shoreface, shelf and channel sands, net-to-gross and connected sand bodies through two sea-level cycles) |
 | Checkpoints and restarts | gulf rift checkpoints (a linked-fault rift run written in four restartable parts) |
@@ -309,6 +312,7 @@ src/
   model/              the run: settings, initial state, processes,
                       time loop, output, measures, ensembles,
                       calibration, synthetic seismic and wells,
+                      zero-offset modelling and PSPI depth migration,
                       provenance, facies, checkpoints,
                       stability record, grain-class budget,
                       shoreline trajectory and systems tracts
@@ -326,7 +330,7 @@ src/
                       ParaView, NetCDF, GRDECL,
                       ZMAP+/CPS-3 and CSV/XYZ export,
                       SEG-Y and LAS files
-examples/             60 example runs and their scripts
+examples/             61 example runs and their scripts
 tests/                ctest script
 docs/
   USER_MANUAL.md      worked examples of every process and regime

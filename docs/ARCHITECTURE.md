@@ -50,6 +50,9 @@ src/
     synthetic.h/.cxx        synthetic seismic and wells of the final
                             columns: rock physics, Ricker traces
                             (writeSynthetics)
+    pspi.h/.cxx             zero-offset modelling (exploding reflector)
+                            and PSPI depth migration of a section or
+                            volume (pspiModelAndMigrate)
     provenance.h/.cxx       [provenance]: names of the sources, copies of
                             the grain classes per source (expandProvenance),
                             PROV_<NAME> maps and source volumes
@@ -201,7 +204,7 @@ which `buildInitialState` resets at the start of every run.
   | `growth` | `GrowthInput` (`growth.h`) | `[[growth]]` |
   | `compaction` | `CompactionInput` (`compaction.h`) | `[compaction]` |
   | `backstrip` | `BackstripInput` (`backstrip.h`) | `[backstrip]` |
-  | `synthetic` | `SyntheticInput` (`synthetic.h`) | `[synthetic]`, `[[seismic]]`, `[[well]]` |
+  | `synthetic` | `SyntheticInput` (`synthetic.h`) | `[synthetic]`, `[[seismic]]`, `[[well]]`, `[depth_migration]` |
   | `provenance` | `ProvenanceInput` (`provenance.h`) | `[provenance]` |
   | `facies` | `FaciesInput` (`facies.h`) | `[[facies]]` |
   | `checkpoint` | `CheckpointInput` (`checkpoint.h`) | `[checkpoint]` |
@@ -421,6 +424,22 @@ which `buildInitialState` resets at the start of every run.
   backstripping, the `SYN` curve the trace evaluated at the time of each
   depth. The result file does not change.
 
+  A `[[seismic]]` table with `depth_migration = true` then goes to
+  `migrateSection` (`synthetic.cxx`): a `TimeDepth` profile per trace
+  (replacement velocity, water, layers, basement from the datum down)
+  gives each depth step its mean slowness and each reflection spike its
+  depth step and the two-way time from the top of the step down to it;
+  `pspiModelAndMigrate` (`model/pspi.h`) continues each frequency up from
+  the deepest reflector to the datum (the zero-offset section, back to
+  time by a cosine/sine table) and down again with the slownesses divided
+  by `velocity_scale`, summing the field at each depth (the image). A
+  PSPI step is a lens shift, a radix-2 FFT over x (and y), one phase
+  shift and inverse FFT per reference slowness, and a linear
+  interpolation in slowness per trace; padded traces are damped at each
+  step. The frequencies run in blocks (one per OpenMP thread, at most
+  about 256 MB of buffers) whose shares are added in the order of the
+  frequencies, so the files are the same with any number of threads.
+
   With `[provenance]` each grain class is carried as one copy per source
   (SedColumn groups). In `buildInitialState`, before the columns are
   made, `setupProvenance` names the sources (basement, channel sources,
@@ -610,7 +629,9 @@ on in the order of the round) and the per-column loop of
 result bytes as on one. It does not make the examples faster, nor a grid
 of 640 x 400 nodes: most of the time goes into steps that must run in
 order (the profile iterations of `advanceChannel`, the rounds of
-dispersion one after the other). Without CMake:
+dispersion one after the other). The PSPI depth migration
+(`pspiModelAndMigrate`) does gain: its frequencies are independent and
+run in blocks, one per thread. Without CMake:
 
 ```bash
 clang++ -std=c++17 -O2 -ffp-contract=off -I<armadillo>/include \

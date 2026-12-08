@@ -969,7 +969,8 @@ def seismic_report(r, name, folder, path):
     run = open(os.path.join(HERE, name, 'run.toml')).read()
     freq = float(run.split('frequency =')[1].split()[0])
     lines = {os.path.basename(p)[:-4]: read_segy(p)
-             for p in sorted(glob.glob(os.path.join(folder, '*.sgy')))}
+             for p in sorted(glob.glob(os.path.join(folder, '*.sgy')))
+             if not p[:-4].endswith(MIGRATION_SUFFIXES)}
     wells = [read_las(p) for p in sorted(glob.glob(os.path.join(folder,
                                                                 '*.las')))]
     cs = r.cellside
@@ -977,7 +978,7 @@ def seismic_report(r, name, folder, path):
     for k, (tr, dt, hd) in lines.items():
         print(f'    {k:18s} {tr.shape[0]} traces x {tr.shape[1]} samples '
               f'of {dt:g} ms, peak amplitude {np.abs(tr).max():.3f}')
-    dip = next(iter(lines.values()))
+    dip = lines[next((k for k in lines if 'dip' in k), next(iter(lines)))]
     for well, x, y, c in wells:
         ok = np.isfinite(c['VP'])
         h, t0, t1 = c['BASE'], c['TWT'][0], c['TBASE']
@@ -1010,7 +1011,10 @@ def seismic_report(r, name, folder, path):
         a.axvline(x / 1000, color='m', lw=1)
         a.text(x / 1000, a.get_ylim()[0], ' ' + well, color='m',
                fontsize=8, ha='left', va='bottom')
-    for row, (k, (tr, dt, hd)) in zip((1, 2), lines.items()):
+    flat = {k: v for k, v in lines.items()
+            if min(np.unique(v[2][:, 0]).size, np.unique(v[2][:, 1]).size)
+            == 1}  # 2-D lines only
+    for row, (k, (tr, dt, hd)) in zip((1, 2), flat.items()):
         if row == 2:
             a = fig.add_subplot(gs[2, :2])
         else:
@@ -1059,6 +1063,113 @@ def seismic_report(r, name, folder, path):
     fig.suptitle(f'{name}: {title}', fontsize=12)
     fig.tight_layout()
     fig.savefig(path, dpi=110)
+    plt.close(fig)
+    if any(k.endswith('_depth') for k in
+           (os.path.basename(p)[:-4] for p in
+            glob.glob(os.path.join(folder, '*.sgy')))):
+        migration_report(name, folder, run,
+                         os.path.join(folder, 'depth_imaging.png'))
+
+
+MIGRATION_SUFFIXES = ('_zero_offset', '_depth', '_velocity')
+
+
+def migration_report(name, folder, run, path):
+    """Check the zero-offset sections and PSPI depth migrations
+    ([[seismic]] depth_migration) and draw the 2-D lines: time
+    (convolution), zero-offset time, depth image over the true top of the
+    basement, and the velocities in depth"""
+    import tomllib
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    sy = tomllib.loads(run)['synthetic']
+    vb = sy.get('basement_velocity', 4500)
+    f = sy['frequency']
+    stems = sorted(p[:-10] for p in os.listdir(folder)
+                   if p.endswith('_depth.sgy'))
+    print('  depth migration (PSPI)')
+    panels = []
+    for stem in stems:
+        conv, dt, hd = read_segy(os.path.join(folder, stem + '.sgy'))
+        zo, _, _ = read_segy(os.path.join(folder, stem + '_zero_offset.sgy'))
+        im, dz, _ = read_segy(os.path.join(folder, stem + '_depth.sgy'))
+        vel, _, _ = read_segy(os.path.join(folder, stem + '_velocity.sgy'))
+        live = conv.std(1) > 0
+        r = [np.corrcoef(a, b)[0, 1] for a, b in zip(conv[live], zo[live])]
+        # True top of the basement and its two-way time, from the
+        # velocities; the sea floor: below the last sample of water
+        base = np.array([np.argmax(np.abs(v - vb) < 0.5) for v in vel])
+        tbase = np.array([2 * dz * np.sum(1 / v[:k]) * 1e3
+                          for v, k in zip(vel, base)])
+        water = sy.get('fluid_velocity', 1500)
+        floor = np.array([len(v) - np.argmax(np.abs(v[::-1] - water) < 0.5)
+                          if (np.abs(v - water) < 0.5).any() else 0
+                          for v in vel])
+        thick = (base - floor) * dz
+        # Pick of the basement in the image within two samples of its depth
+        err = []
+        for t, k, h in zip(im, base, thick):
+            if h < 0.25 * 2000 / f:
+                continue  # thinner than a quarter wavelength: interferes
+            w = slice(max(k - 2, 0), k + 3)
+            err.append(abs(np.argmax(np.abs(t[w])) + w.start - k) * dz)
+        thick_i = np.argmax(thick)
+        thin = thick < 0.1 * thick.max()
+        print(f'    {stem:12s} {conv.shape[0]} traces, {im.shape[1]} depth '
+              f'samples of {dz:g} m; zero-offset vs convolution trace r = '
+              f'{np.median(r):.4f} (median), {np.min(r):.3f} (least)')
+        if err:
+            print(f'      basement picked in the depth image within '
+                  f'{np.mean(err):.2f} m on average (most {np.max(err):.2f} '
+                  f'm) where the deposit is thicker than a quarter '
+                  f'wavelength ({len(err)} traces)')
+        if thin.any():
+            print(f'      velocity pull-up: under the thickest deposit '
+                  f'({thick[thick_i]:.1f} m) the top of the basement comes '
+                  f'{np.mean(tbase[thin]) - tbase[thick_i]:.1f} ms earlier '
+                  f'than under the thin deposit, though its depth differs by '
+                  f'only {(base[thick_i] - np.mean(base[thin])) * dz:+.1f} m')
+        if min(np.unique(hd[:, 0]).size, np.unique(hd[:, 1]).size) == 1:
+            panels.append((stem, conv, zo, im, vel, dt, dz, base, hd))
+        else:  # A cube: its middle inline
+            il = hd[:, 0]
+            mid = np.unique(il)[len(np.unique(il)) // 2]
+            k = il == mid
+            panels.append((f'{stem} inline {int(mid)}', conv[k], zo[k],
+                           im[k], vel[k], dt, dz, base[k], hd[k]))
+    panels.sort(key=lambda q: ' inline ' in q[0])  # lines, then cubes
+    fig, ax = plt.subplots(4, len(panels), figsize=(7 * len(panels), 13),
+                           squeeze=False)
+    for col, (stem, conv, zo, im, vel, dt, dz, base, hd) in enumerate(panels):
+        along = hd[:, 2] if np.ptp(hd[:, 2]) > np.ptp(hd[:, 3]) else hd[:, 3]
+        along = along / 1000
+        for row, (data, step, what) in enumerate(
+                [(conv, dt, 'time: convolution (vertical rays)'),
+                 (zo, dt, 'time: zero-offset (exploding reflector)'),
+                 (im, dz, 'depth: PSPI migration (line: top of the '
+                  'basement)'),
+                 (vel, dz, 'depth: interval velocity (m/s)')]):
+            a = ax[row, col]
+            ext = [along[0], along[-1], data.shape[1] * step, 0]
+            if row < 3:
+                v = np.percentile(np.abs(data), 99.5)
+                a.imshow(data.T, aspect='auto', cmap='seismic', vmin=-v,
+                         vmax=v, extent=ext)
+            else:
+                m = a.imshow(data.T, aspect='auto', cmap='viridis', extent=ext)
+                fig.colorbar(m, ax=a, fraction=0.03)
+            if row == 2:
+                a.plot(along, base * dz, 'k:', lw=1)
+            a.set_ylabel('two-way time (ms)' if row < 2 else 'depth below '
+                         'the datum (m)')
+            a.set_title(f'{stem}: {what}', fontsize=9)
+        ax[3, col].set_xlabel('km')
+    fig.suptitle(f'{name}: zero-offset modelling and PSPI depth migration '
+                 f'(Ricker {f:g} Hz)', fontsize=12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=100)
     plt.close(fig)
 
 

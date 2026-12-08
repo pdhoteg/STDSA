@@ -50,8 +50,9 @@ endif()
 # bytes as on one; the number of threads is OMP_NUM_THREADS. On the
 # example grids, and on a grid of 640 x 400 nodes, it is not faster: most
 # of the time goes into steps that must run in order (the channel profile,
-# the rounds of dispersion one after the other). Ensembles run their
-# members in parallel processes instead
+# the rounds of dispersion one after the other); the PSPI depth migration
+# of [[seismic]] does gain (its frequencies run in parallel). Ensembles
+# run their members in parallel processes instead
 option(STDSA_OPENMP "Run independent grid loops in parallel (OpenMP)" OFF)
 if(STDSA_OPENMP)
   if(APPLE AND NOT OpenMP_ROOT AND EXISTS /opt/homebrew/opt/libomp)

@@ -2988,6 +2988,64 @@ def shelf_systems_tracts():
         '[sequence]  # shoreline trajectory and systems tracts\n'
         'file = "{D}/output/sequence.csv"\n')
 
+@example
+def pinnacle_depth_imaging():
+    z = profile([0, 16], [-10, -35]) + noise(0.5, 61, 6)
+    seeds = [(3, 5), (7.5, 5), (12, 5), (5, 2), (10, 8), (13.5, 2.5),
+             (2.5, 8)]
+    hill = sum(gauss(x, y, 0.45) for x, y in seeds)
+    z += 6 * hill                                     # knolls on the ramp
+    gmap = np.clip(hill * 1.2, 0.05, 1.0)             # reef seeds
+    sl = [[0, 0], [120, 60]]
+    return dict(
+        title='Pinnacle depth imaging: reefs seen in time and in depth',
+        process='isolated reefs keep up with a 60 m rise on a drowning ramp; '
+                'after the run a dip line through three of them and a '
+                'cube around one are modelled as zero-offset seismic '
+                '(exploding reflector) and migrated to depth with PSPI',
+        analog='seismic imaging of Silurian pinnacle reefs (Michigan Basin) '
+               'and Miocene build-ups (Central Luconia, Sarawak), where '
+               'fast carbonate over slow mud pulls up the reflections '
+               'below',
+        check='Reefs grow on the seeded knolls up to 81 m high and keep '
+              'up with the rise (99 % carbonate); the ramp between them '
+              'drowns under 70-95 m of water with a thin drape of mud '
+              '(1.5 m at W2_ramp). W1_pinnacle: 76.0 m of reef in 44.1 ms '
+              '(3442 m/s). In depth_imaging.png the time sections show the '
+              'velocity pull-up: the top of the basement comes 60 ms '
+              'earlier under the thickest reef than under the ramp, though '
+              'its depth differs by less than 1 m. The zero-offset section '
+              '(exploding reflector, with diffractions from the steep '
+              'flanks) matches the convolution trace where the layers are '
+              'flat (median r = 1.0000, least 0.997 on the flanks). The '
+              'PSPI depth image puts the top of the basement flat again, '
+              'at its true depth within 2.6 m on average (one depth sample '
+              'is 3.8 m) where the deposit is thicker than a quarter '
+              'wavelength; the cube (31 x 31 traces around the middle '
+              'pinnacle, migrated in 3D) within 3.2 m. Try velocity_scale '
+              '= 0.9: the time sections stay the same and the image comes '
+              'out 10 % too shallow (the basement under W1_pinnacle at '
+              '68.9 m instead of 76.6 m below the datum).',
+        maps={'bathymetry': ('BATHYMETRY', z), 'reef_seeds': ('GROWTH', gmap)},
+        curves={**_curves('disp_level', 'carb_level'),
+                'sealevel': (sl, 'sea level (time ka, level m): 60 m rise')},
+        toml=_sed(MIXED, [0.0, 0.3, 0.7, 0.0]) + _time(2, 60, 0, 'sealevel')
+        + _disp(0.02) + _growth(2.0, 4, gmap='reef_seeds') +
+        _compaction([0.40, 0.45, 0.70, 0.30], [2000, 1500, 500, 1500]) +
+        _synthetic([5500, 5500, 3500, 6000], [2650, 2650, 2700, 2710], 30, 1,
+                   'after the run: synthetic seismic') +
+        '[depth_migration]  # PSPI: depth step and the rest by default\n'
+        'velocity_scale = 1  # migration velocity / true velocity\n'
+        '[[seismic]]  # dip line through three pinnacles\n'
+        'file = "dip_line.sgy"\ny = 5000  # m: the row nearest to it\n'
+        'depth_migration = true  # also _zero_offset, _depth, _velocity\n'
+        '[[seismic]]  # cube around the middle pinnacle\n'
+        'file = "cube.sgy"\nx = [6000, 9000]\ny = [3500, 6500]\n'
+        'depth_migration = true\n'
+        '[[well]]\nname = "W1_pinnacle"\nx = 7500\ny = 5000\n'
+        '[[well]]\nname = "W2_ramp"\nx = 9500\ny = 5000\n')
+
+
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
          'strandplain_drift', 'ooid_ramp', 'windward_rim', 'lagoon_ring',
@@ -3013,7 +3071,8 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'rift_provenance_fans', 'shoreface_facies_cycles',
          'gulf_rift_checkpoints', 'ria_stability_control',
          'deltaic_reservoir_export', 'shelf_sediment_budget',
-         'imported_fault_interpretation', 'shelf_systems_tracts']
+         'imported_fault_interpretation', 'shelf_systems_tracts',
+         'pinnacle_depth_imaging']
 
 
 def folder(i, name):

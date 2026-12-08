@@ -1294,6 +1294,60 @@ What it writes:
 The frequency is high here because the example is only a few tens of
 metres thick. Use 20–40 Hz to compare with field seismic.
 
+**Depth migration. Example 61_pinnacle_depth_imaging** images carbonate
+pinnacles in time and in depth:
+
+```toml
+[depth_migration]  # optional; the defaults suit most runs
+velocity_scale = 1  # migration velocity / true velocity
+
+[[seismic]]  # dip line through three pinnacles
+file = "dip_line.sgy"
+y = 5000
+depth_migration = true
+
+[[seismic]]  # cube around the middle pinnacle (migrated in 3-D)
+file = "cube.sgy"
+x = [6000, 9000]
+y = [3500, 6500]
+depth_migration = true
+```
+
+With `depth_migration = true` a `[[seismic]]` table writes three more
+files next to its own:
+- `<name>_zero_offset.sgy`: the zero-offset time section, modelled as an
+  exploding reflector with a one-way wave equation. It has what the
+  convolution traces lack: diffractions from edges and steep flanks, and
+  the true time geometry of dipping and curved reflectors. Where the
+  layers are flat the two are the same.
+- `<name>_depth.sgy`: that section migrated to depth with PSPI (phase
+  shift plus interpolation), sampled every `depth_step` metres down from
+  the datum. Each reflector comes out at its depth, with its reflection
+  coefficient as amplitude.
+- `<name>_velocity.sgy`: the interval velocity in depth.
+
+What to look for:
+- In time, fast reef over slow water pulls the base of each pinnacle up
+  by about 60 ms (velocity pull-up). In the depth image the base is flat
+  again, within a depth sample or two (3.8 m each) of its true depth.
+- Set `velocity_scale = 0.9`: the time files stay the same, and the
+  depth image comes out 10 % too shallow (1.1: too deep). This is how a
+  wrong velocity model shows in real depth imaging.
+- `python examples/check_examples.py 61_pinnacle_depth_imaging` prints
+  these checks and draws `output/depth_imaging.png`.
+
+Notes:
+- Choose the trace spacing (`cellside` × `every`) small enough for the
+  dips you want to image. Dips steeper than about asin(V / (4 fmax Δx))
+  are aliased; with 100 m cells and a 30 Hz wavelet that is only a few
+  degrees in slow sediment.
+- A cube takes much longer than a line: each depth step needs 2-D
+  Fourier transforms. In an OpenMP build (`-DSTDSA_OPENMP=ON`) the
+  frequencies run in parallel, with the same files.
+- The other settings are `depth_step`, `depth`, `reference_spacing`,
+  `max_references`, `padding` and `max_frequency` (FILE_FORMATS.md,
+  section 4n).
+
 ## 26. Provenance, facies, budget and systems tracts
 
 **Provenance. Example 53_rift_provenance_fans:**
@@ -1536,7 +1590,7 @@ input or the code.
 | Flexure, thermal subsidence | 27 flexural sag delta, 35 thrust-load foredeep, 46 backstripped shelf margin |
 | Salt | 45 salt withdrawal minibasins |
 | Ensembles, calibration | 50 delta supply ensemble, 51 delta calibration |
-| Synthetic seismic and wells | 52 synthetic seismic margin (wells also in 53, 54, 55) |
+| Synthetic seismic and wells | 52 synthetic seismic margin (wells also in 53, 54, 55), 61 pinnacle depth imaging (zero-offset section and PSPI depth migration) |
 | Provenance, facies | 53 rift provenance fans, 54 shoreface facies cycles, 57 deltaic reservoir export |
 | Export, budget, import | 57 deltaic reservoir export, 58 shelf sediment budget, 59 imported fault interpretation |
 | Checkpoints, stability | 55 gulf rift checkpoints, 56 ria stability control |

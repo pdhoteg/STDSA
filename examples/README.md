@@ -78,6 +78,7 @@ All examples use the same grid and time span:
 | [58_shelf_sediment_budget](58_shelf_sediment_budget/NOTE.md) | **Shelf sediment budget**: a river and waves build a shelf through a 15 m fall and rise of sea level on a subsiding margin, with compaction; `[budget]` writes, per step, the volume of each grain class that every process added or took away (`budget.csv`), and the log ends with the run totals | Dispersion · Channels · Waves · Compaction · Tectonics · Budget | late Quaternary shelf budgets through a sea-level cycle (Gulf of Lions, Adriatic) |
 | [59_imported_fault_interpretation](59_imported_fault_interpretation/NOTE.md) | **Imported fault interpretation**: a half-graben on a grid placed in UTM coordinates and turned 20°; its three normal faults come from interpretation exports (a Petrel-style CSV of traces, X Y Z fault sticks with 999 separators) and the base of the soft pre-rift cover from a depth horizon of scattered points; stream power strips the footwall cover, an axial river fills the basin | Dispersion · Channels · Stream power · Bedrock units · Faults · Import | half-graben basins built from seismic interpretation (Viking Graben, Gulf of Corinth) |
 | [60_shelf_systems_tracts](60_shelf_systems_tracts/NOTE.md) | **Shelf systems tracts**: a mud-rich river builds a delta into a shallow bay through a stillstand, a 2 m fall, a lowstand, a rise and a second stillstand; `[sequence]` measures the shoreline in every step, names the systems tract (HST, FSST, LST, TST, HST) and the key surfaces (BSFR, SB, MRS, MFS), and maps the accommodation, A/S and the tract of every layer | Dispersion · Channels · Tectonics · Sequence | shoreline trajectories and systems tracts of late Quaternary shelf deltas (Rhone, Po) |
+| [61_pinnacle_depth_imaging](61_pinnacle_depth_imaging/NOTE.md) | **Pinnacle depth imaging**: isolated reefs keep up with a 60 m rise on a drowning ramp; a dip line through three of them and a cube around one are modelled as zero-offset seismic (exploding reflector) and migrated to depth with PSPI: the velocity pull-up under the reefs in time is gone in depth | Dispersion · Growth · Compaction · Synthetic seismic · Depth migration | seismic imaging of Silurian pinnacle reefs (Michigan Basin) and Miocene build-ups (Central Luconia) |
 
 Each folder holds:
 
@@ -88,7 +89,7 @@ Each folder holds:
 | `curves/*.toml` | Dispersion, carbonate and sea-level curves |
 | `NOTE.md` | Setting, nearest analog and what to check |
 | `ensemble.toml` | (50 and 51 only) The ensemble of the run file: its parameters and measures (51: and the observed targets) |
-| `output/` | The result (`result.gridb`) and its summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 53 the wells and the provenance figure (`provenance.png`); for 54 the wells and the facies figure (`facies.png`); for 55 the well and, once run, the checkpoints (`result_<step>.ckpt`, not stored); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
+| `output/` | The result (`result.gridb`) and its summary figure (`summary.png`); for 52 also the synthetic seismic (`*.sgy`), wells (`*.las`) and their figure (`seismic.png`); for 61 also the zero-offset sections, depth images and velocities (`*_zero_offset.sgy`, `*_depth.sgy`, `*_velocity.sgy`) and `depth_imaging.png`; for 53 the wells and the provenance figure (`provenance.png`); for 54 the wells and the facies figure (`facies.png`); for 55 the well and, once run, the checkpoints (`result_<step>.ckpt`, not stored); for 50 and 51 the members (`ensemble/members.csv`, `ensemble/sensitivity.csv` or `ensemble/best.csv`, `ensemble/member_*/`) instead of a result |
 
 ## Running
 
@@ -333,6 +334,16 @@ Without names it rebuilds all 46.
   `SYSTEMS_TRACT` maps, compares the tracts with those
   `strat_analysis.py` picks along the dip section through the river, and
   draws `sequence.png`.
+- `61_pinnacle_depth_imaging` sets `depth_migration = true` on its
+  `[[seismic]]` dip line and cube: next to `dip_line.sgy` and `cube.sgy`
+  it writes `*_zero_offset.sgy` (exploding-reflector time section),
+  `*_depth.sgy` (PSPI depth image, sample interval in mm) and
+  `*_velocity.sgy` (interval velocity in depth); its test compares them
+  all. `check_examples.py` compares the zero-offset with the convolution
+  traces, measures the pull-up of the basement in time, picks the
+  basement in the depth image against its true depth, and draws
+  `output/depth_imaging.png`. Change `velocity_scale` in
+  `[depth_migration]` to see the image move with a wrong velocity.
 - The cemented grains of `49_cemented_platform_top` are a class of their own
   (SED5) with a diameter of 10 m, so that transport hardly moves them; the
   result layers keep the composition they had when written, so the cement

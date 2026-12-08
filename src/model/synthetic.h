@@ -50,6 +50,14 @@ Description
     a number for the nearest node line, [min, max], or the whole grid;
     every n-th node) to a SEG-Y file (rev 1, IEEE floats, big-endian,
     inline = row, crossline = column, world coordinates in cm).
+    With depth_migration = true it also writes, next to it, the
+    zero-offset section of the region (<name>_zero_offset: exploding
+    reflector modelling, with diffractions and the true geometry of dips),
+    its PSPI depth migration (<name>_depth) and the velocities in depth
+    (<name>_velocity), sampled every depth_step metres down from the datum
+    ([depth_migration], pspi.h). Each depth interval of each column gets
+    its mean slowness, so that vertical times are exact; the reflectors
+    are those of the trace, each at its depth.
     [[well]] writes a LAS 2.0 log at the node nearest to x, y: depth
     below the final surface every well_step metres down to the basement,
     with elevation, two-way time, age (end of the step that laid the
@@ -76,6 +84,22 @@ struct SeismicSection {
   bool has_x = false, has_y = false;
   float x0 = 0, x1 = 0, y0 = 0, y1 = 0; // Region (m from the grid origin)
   float every = 1; // Every n-th node in both directions
+  bool depth_migration = false; // Also the zero-offset section, its PSPI
+                                // depth migration and the velocities in
+                                // depth
+};
+
+/// The [depth_migration] table (pspi.h)
+struct DepthMigrationInput {
+  float depth_step = 0; // m; 0: a quarter of the shortest wavelength
+  float depth = 0; // m below the datum; 0: the deepest basement plus the
+                   // wavelet
+  float velocity_scale = 1; // Migration velocity / true velocity
+  float reference_spacing = 0.05F; // Relative step of the references
+  float max_references = 8;
+  float padding = 0.25F; // Extra columns, a fraction of the section
+  float max_frequency = 0; // Hz; 0: where the wavelet spectrum falls to
+                           // 1e-3 of its peak
 };
 
 /// A [[well]] table: a LAS log at the node nearest to (x, y)
@@ -107,6 +131,7 @@ struct SyntheticInput {
   float well_step = 0.5F; // Depth step of the well logs (m)
   std::vector<SeismicSection> seismic;
   std::vector<SyntheticWell> wells;
+  DepthMigrationInput migration;
 };
 
 /// Check the settings and fill the defaults (one value for all sediments,
