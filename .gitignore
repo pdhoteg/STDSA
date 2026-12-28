@@ -1,0 +1,10 @@
+.DS_Store
+build/
+my_runs/
+__pycache__/
+*.pyc
+examples/*/output/run.log
+examples/*/output/wheeler*
+examples/*/output/sedfault*
+examples/*/output/structure*
+examples/*/output/*.ckpt

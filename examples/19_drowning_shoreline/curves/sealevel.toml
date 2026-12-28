@@ -1,0 +1,7 @@
+# sea level (time ka, m): fast then slowing rise
+curve = [
+  [0, -60],
+  [4, -40],
+  [12, -10],
+  [20, 0],
+]

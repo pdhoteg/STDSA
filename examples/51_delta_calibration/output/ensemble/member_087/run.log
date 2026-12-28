@@ -1,0 +1,90 @@
+STDSA 1.0: Syn-Tectonic Deformation and Sedimentation Architecture
+
+============================================================
+Run file: examples/51_delta_calibration/run.toml
+Setting: channel[1].sources[1][5]=0.0502169
+Setting: tectonics[1].factor=-1.50758
+Setting: time.sealevel_curve[2][2]=-3.15399
+Setting: output='examples/51_delta_calibration/output/ensemble/member_087/result.gridb'
+Tectonics: 1 group(s)
+  group 1: factor -1.50758, 0 time curve point(s), with a map
+Title: Delta calibration: recovering supply, subsidence and sea level
+Grid: 160 x 100 nodes, 500 m
+Time: 50 step(s) of 0.14 ka from 0 to 7.000000000000001 ka, 1 round(s) in each
+Sediments (mm): 2 0.25 0.02
+Rivers, group 1: 1 source(s), in flood 0.046 of the time, ridge_width 6, breakout_height 0.7, mud_with_sand 1, rock_erodibility 8
+Slope dispersion, group 1: diffusivity 243.5 455.5 974.6 m2/ka
+river 1: in flood 542 m wide, 5.37 m deep, slope 0.000204; its supply needs the slope 0.000165 and is 70.9 % of what it carries on the slope in flood
+Step 1 of 50: 0.14 ka, sea level -0.063 m
+Step 2 of 50: 0.28 ka, sea level -0.126 m
+Step 3 of 50: 0.42000000000000004 ka, sea level -0.189 m
+Step 4 of 50: 0.56 ka, sea level -0.252 m
+Step 5 of 50: 0.7000000000000001 ka, sea level -0.315 m
+Step 6 of 50: 0.8400000000000001 ka, sea level -0.378 m
+Step 7 of 50: 0.9800000000000001 ka, sea level -0.442 m
+Step 8 of 50: 1.12 ka, sea level -0.505 m
+Step 9 of 50: 1.2600000000000002 ka, sea level -0.568 m
+Step 10 of 50: 1.4000000000000001 ka, sea level -0.631 m
+Step 11 of 50: 1.54 ka, sea level -0.694 m
+Step 12 of 50: 1.6800000000000002 ka, sea level -0.757 m
+Step 13 of 50: 1.8200000000000003 ka, sea level -0.82 m
+Step 14 of 50: 1.9600000000000002 ka, sea level -0.883 m
+Step 15 of 50: 2.1 ka, sea level -0.946 m
+Step 16 of 50: 2.24 ka, sea level -1.009 m
+Step 17 of 50: 2.3800000000000003 ka, sea level -1.072 m
+Step 18 of 50: 2.5200000000000005 ka, sea level -1.135 m
+Step 19 of 50: 2.66 ka, sea level -1.199 m
+Step 20 of 50: 2.8000000000000003 ka, sea level -1.262 m
+Step 21 of 50: 2.9400000000000004 ka, sea level -1.325 m
+Step 22 of 50: 3.08 ka, sea level -1.388 m
+Step 23 of 50: 3.22 ka, sea level -1.451 m
+Step 24 of 50: 3.3600000000000003 ka, sea level -1.514 m
+Step 25 of 50: 3.5000000000000004 ka, sea level -1.577 m
+Step 26 of 50: 3.6400000000000006 ka, sea level -1.64 m
+Step 27 of 50: 3.7800000000000002 ka, sea level -1.703 m
+Step 28 of 50: 3.9200000000000004 ka, sea level -1.766 m
+Step 29 of 50: 4.0600000000000005 ka, sea level -1.829 m
+Step 30 of 50: 4.2 ka, sea level -1.892 m
+Step 31 of 50: 4.340000000000001 ka, sea level -1.955 m
+Step 32 of 50: 4.48 ka, sea level -2.019 m
+Step 33 of 50: 4.62 ka, sea level -2.082 m
+Step 34 of 50: 4.760000000000001 ka, sea level -2.145 m
+Step 35 of 50: 4.9 ka, sea level -2.208 m
+Step 36 of 50: 5.040000000000001 ka, sea level -2.271 m
+Step 37 of 50: 5.180000000000001 ka, sea level -2.334 m
+Step 38 of 50: 5.32 ka, sea level -2.397 m
+Step 39 of 50: 5.460000000000001 ka, sea level -2.46 m
+Step 40 of 50: 5.6000000000000005 ka, sea level -2.523 m
+Step 41 of 50: 5.74 ka, sea level -2.586 m
+Step 42 of 50: 5.880000000000001 ka, sea level -2.649 m
+Step 43 of 50: 6.0200000000000005 ka, sea level -2.712 m
+Step 44 of 50: 6.16 ka, sea level -2.776 m
+Step 45 of 50: 6.300000000000001 ka, sea level -2.839 m
+Step 46 of 50: 6.44 ka, sea level -2.902 m
+Step 47 of 50: 6.580000000000001 ka, sea level -2.965 m
+Step 48 of 50: 6.720000000000001 ka, sea level -3.028 m
+Step 49 of 50: 6.86 ka, sea level -3.091 m
+Step 50 of 50: 7.000000000000001 ka, sea level -3.154 m
+
+End of the steps
+Rivers: 36496941904 m3 brought, 213727344 m3 left the grid with them, 182 breakout(s)
+Volume balance (m3, pores included; difference: the greatest of the surface and of the columns):
+  process                         brought         made         left    dissolved      changed   difference     of moved
+  channels                    3.64969e+10            0  2.13727e+08            0            0  1.71363e-06  4.57896e-17
+  dispersion                            0            0            0            0            0  4.96529e-07  2.69303e-15
+  tectonics                             0            0            0            0            0            0            0
+    checked as the sum of all sediment types: folding and lateral motion are known as thickness only; the surface moves with the rock
+  run                         3.64969e+10            0  2.13727e+08            0            0  1.69204e-06  2.59602e-17
+Stability of the explicit schemes (most increments of a call; diffusion number D dt / dx2 of the fastest sediment and its explicit limit; calls cut short by the cap):
+  scheme               calls        most   number   limit  capped
+  slope dispersion       100           1        -       -       0
+  slope dispersion: diffusion solver, largest beta 0.02183 (at most 2000), 0 increment(s) tried again, largest estimated error 0.000325 m (height_tolerance 0.01 m)
+Measures: examples/51_delta_calibration/output/ensemble/member_087/measures.csv
+  sand_fraction 0.335966
+  shoreline_km 49.435
+  isopach_rms_m 3.59663
+  top_rms_m 3.595
+  mean_top_m -3.85755
+  delta_volume_km3 36.4845
+
+Finished. Time: 1.08483 s

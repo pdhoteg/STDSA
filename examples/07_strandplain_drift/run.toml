@@ -1,0 +1,41 @@
+# Strandplain drift: sandy coast with a small river and oblique waves
+# Analog: Nayarit strandplain, Pacific coast of Mexico
+# Run from the repository folder:
+#   build/STDSA examples/07_strandplain_drift/run.toml
+
+title = "Strandplain drift: sandy coast with a small river and oblique waves"
+output = "examples/07_strandplain_drift/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/07_strandplain_drift/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0, 0.5, 0.5]
+
+[time]
+start = 0
+step_duration = 0.2  # ka
+step_count = 30  # 6 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [405.9, 759.2, 1624]  # m2/ka, one per grain class
+level_curve = { include = "examples/07_strandplain_drift/curves/disp_level.toml" }
+
+[[channel]]  # feeder river
+# Local river (assumed); the Rio Grande de Santiago has about 220 m3/s; in
+# flood 160 m3/s, 4 times the mean (assumed)
+flood_share = 0.015  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 1500, 160, 0, 0.003, 0.003],
+]
+
+[[wave]]
+sources = [  # azimuth (deg, from), height Hs (m), period (s)
+  [135, 1.5, 9],
+]

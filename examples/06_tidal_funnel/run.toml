@@ -1,0 +1,37 @@
+# Tidal funnel: tide-influenced delta mouth
+# Analog: Fly River delta, Gulf of Papua
+# Run from the repository folder:
+#   build/STDSA examples/06_tidal_funnel/run.toml
+
+title = "Tidal funnel: tide-influenced delta mouth"
+output = "examples/06_tidal_funnel/output/result.gridb"
+
+[grid]
+cellside = 1000  # m
+
+[bathymetry]
+file = "examples/06_tidal_funnel/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0, 0.4, 0.6]
+
+[time]
+start = 0
+step_duration = 0.02  # ka
+step_count = 50  # 1 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [487.1, 911, 1949]  # m2/ka, one per grain class
+level_curve = { include = "examples/06_tidal_funnel/curves/disp_level.toml" }
+
+[[channel]]  # river with many distributaries
+# Fly River: 6 500 m3/s, 85 Mt/a, of which 47 Mt/a (29 to 65) stay in the
+# delta, counted there as 1 m3 of deposit a tonne (Harris et al. 1993); the
+# river brings that part; in flood 8500 m3/s, 1.3 times the mean (assumed)
+flood_share = 0.15  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [1000, 50000, 8500, 0, 0.3, 1.19],
+]

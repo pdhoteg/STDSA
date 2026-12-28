@@ -1,0 +1,51 @@
+# Footwall uplift gulf: elastic dislocation on a rift margin
+# Analog: southern margin of the Gulf of Corinth (Greece): uplifted footwall terraces and Gilbert-type fan deltas
+# Run from the repository folder:
+#   build/STDSA examples/31_footwall_uplift_gulf/run.toml
+
+title = "Footwall uplift gulf: elastic dislocation on a rift margin"
+output = "examples/31_footwall_uplift_gulf/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/31_footwall_uplift_gulf/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0.2, 0.4, 0.4]
+
+[time]
+start = 0
+step_duration = 2  # ka
+step_count = 50  # 100 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [324.7, 607.3, 1300]  # m2/ka, one per grain class
+level_curve = { include = "examples/31_footwall_uplift_gulf/curves/disp_level.toml" }
+
+[[channel]]  # footwall rivers
+# Two catchments of 150 km2, erosion 0.15 mm/a; Corinth 0.18 to 0.55 mm/a;
+# in flood 50 times the mean water (assumed)
+flood_share = 0.0029  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 3000, 119, 0.000416, 0.000416, 0.000356],
+  [100, 7000, 119, 0.000416, 0.000416, 0.000356],
+]
+
+[[fault]]  # rift border fault
+factor = 1.5  # m/ka
+type = "normal"
+dip = 50
+hw_side = 1  # hanging wall east of the trace
+taper = "elliptical"
+profile = "elastic"
+bottom_depth = 10000  # m: lower edge of the fault
+trace = [
+  [6500, 0],
+  [6700, 5000],
+  [6500, 10000],
+]

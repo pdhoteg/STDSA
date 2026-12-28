@@ -1,0 +1,86 @@
+# Calibration of examples/51_delta_calibration/run.toml to observations made by a run with known
+# values (a twin experiment): can the values be found again?
+# Run from the repository folder:
+#   build/STDSA --ensemble examples/51_delta_calibration/ensemble.toml
+
+run = "examples/51_delta_calibration/run.toml"
+output = "examples/51_delta_calibration/output/ensemble"
+method = "calibrate"  # Nelder-Mead simplex
+max_runs = 120
+tolerance = 0.02  # of each range: stop when the simplex is this small
+initial_step = 0.25
+threads = 4
+
+[[parameter]]
+key = "channel[1].sources[1][5]"  # sand supply of the river (m3/s)
+min = 0.015
+max = 0.07
+start = 0.02
+
+[[parameter]]
+key = "tectonics[1].factor"  # subsidence (m/ka x map; negative: down)
+min = -3
+max = -0.3
+start = -0.5
+
+[[parameter]]
+key = "time.sealevel_curve[2][2]"  # sea level at 7 ka (m)
+min = -10
+max = 10
+start = 5
+
+[[measure]]
+name = "sand_fraction"  # gravel and sand in the whole deposit
+kind = "fraction"
+sediments = [1, 2]
+
+[[measure]]
+name = "shoreline_km"  # mean distance of the shoreline from the west edge
+kind = "shoreline"
+
+[[measure]]
+name = "isopach_rms_m"  # against the observed isopach
+kind = "thickness_misfit"
+map = "examples/51_delta_calibration/maps/observed_isopach.grid"
+
+[[measure]]
+name = "top_rms_m"  # against the observed top surface (a seismic horizon)
+kind = "surface_misfit"
+map = "examples/51_delta_calibration/maps/observed_top.grid"
+
+[[measure]]
+name = "mean_top_m"  # mean height of the top surface
+kind = "elevation"
+
+[[measure]]
+name = "delta_volume_km3"  # reported, not fitted
+kind = "volume"
+
+# Observations (from the truth run) and their uncertainty. The lobes of the
+# delta move with any change of the values: runs near the truth differ by
+# about 2 km in the shoreline and 4.5 m in the maps, but by little in the
+# mean height of the top and in the sand of the whole deposit
+[[target]]
+measure = "sand_fraction"
+value = 0.33584
+sigma = 0.002
+
+[[target]]
+measure = "mean_top_m"
+value = -3.85539
+sigma = 0.2
+
+[[target]]
+measure = "shoreline_km"
+value = 50.805
+sigma = 2
+
+[[target]]
+measure = "isopach_rms_m"
+value = 0
+sigma = 4.5
+
+[[target]]
+measure = "top_rms_m"
+value = 0
+sigma = 4.5

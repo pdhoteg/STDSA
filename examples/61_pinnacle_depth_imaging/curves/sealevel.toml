@@ -1,0 +1,5 @@
+# sea level (time ka, level m): 60 m rise
+curve = [
+  [0, 0],
+  [120, 60],
+]

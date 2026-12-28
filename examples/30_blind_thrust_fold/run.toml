@@ -1,0 +1,53 @@
+# Blind thrust fold: fault-propagation fold with growth strata
+# Analog: Wheeler Ridge fault-propagation fold (San Joaquin Valley, California) and the growth strata of Sant Llorenc de Morunys (south Pyrenees)
+# Run from the repository folder:
+#   build/STDSA examples/30_blind_thrust_fold/run.toml
+
+title = "Blind thrust fold: fault-propagation fold with growth strata"
+output = "examples/30_blind_thrust_fold/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/30_blind_thrust_fold/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0.2, 0.4, 0.4]
+
+[time]
+start = 0
+step_duration = 2  # ka
+step_count = 50  # 100 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [324.7, 607.3, 1300]  # m2/ka, one per grain class
+level_curve = { include = "examples/30_blind_thrust_fold/curves/disp_level.toml" }
+
+[[channel]]  # upland rivers
+# Two catchments of 100 km2, erosion 0.04 mm/a (assumed); in flood 50 times
+# the mean water (assumed)
+flood_share = 0.00091  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 2500, 47.5, 7.39e-05, 7.39e-05, 6.34e-05],
+  [100, 7500, 47.5, 7.39e-05, 7.39e-05, 6.34e-05],
+]
+
+[[fault]]  # blind thrust
+factor = 2  # m/ka
+type = "reverse"
+dip = 30
+hw_side = 1  # hanging wall west of the trace (trace runs south)
+fw_ratio = -1  # foreland not uplifted
+taper = "elliptical"  # fold plunges at both ends
+profile = "trishear"
+tip_depth = 1200  # m below the surface
+trishear_angle = 60
+propagation = 2
+trace = [
+  [9000, 10500],
+  [9000, -500],
+]

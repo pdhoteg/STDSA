@@ -1,0 +1,43 @@
+# Gullied slope: open gullies, muddy drape and aprons
+# Analog: Niger Delta and US Atlantic (New Jersey) continental slopes, as similar settings; no measured value is compared
+# Run from the repository folder:
+#   build/STDSA examples/14_gullied_slope/run.toml
+
+title = "Gullied slope: open gullies, muddy drape and aprons"
+output = "examples/14_gullied_slope/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/14_gullied_slope/maps/bathymetry.grid"
+
+[sediments]
+diameters = [0.25, 0.12, 0.02]  # mm
+base_fractions = [0, 0.3, 0.7]
+active_layer = 0.1  # m
+
+[time]
+start = 0
+step_duration = 5  # ka
+step_count = 20  # 100 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [243.5, 455.5, 974.6]  # m2/ka, one per grain class
+level_curve = { include = "examples/14_gullied_slope/curves/disp_level.toml" }
+
+[[turbidity_current]]  # half fine sand, half mud (assumed)
+event_period = 1  # ka
+event_duration = 12  # hours
+sources = [  # x (m), y (m), width (m), water (m3/s), sediment of each type (m3/s)
+  [4000, 2000, 200, 4000, 0, 33.3333, 33.3333],
+  [4000, 4500, 200, 4000, 0, 33.3333, 33.3333],
+  [4000, 7000, 200, 4000, 0, 33.3333, 33.3333],
+  [4000, 9000, 200, 4000, 0, 33.3333, 33.3333],
+]
+
+[pelagic]  # mud from above
+rate = 0.05  # m/ka
+composition = [0, 0, 1]

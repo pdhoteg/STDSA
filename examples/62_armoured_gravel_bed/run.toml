@@ -1,0 +1,40 @@
+# Armoured gravel bed: a thin active layer sorts a gravel-sand river
+# Analog: downstream fining and surface armour of gravel-bed rivers
+#   (Allt Dubhaig, Scotland; Canterbury Plains, New Zealand)
+# Run from the repository folder:
+#   build/STDSA examples/62_armoured_gravel_bed/run.toml
+
+title = "Armoured gravel bed: a thin active layer sorts a gravel-sand river"
+output = "examples/62_armoured_gravel_bed/output/result.gridb"
+output_bits = 64  # every value as calculated
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/62_armoured_gravel_bed/maps/bathymetry.grid"
+
+[sediments]
+diameters = [8, 0.5, 0.03]  # mm: gravel, sand, silt
+base_fractions = [0.3, 0.5, 0.2]
+active_layer = 0.05  # m, about twice the coarsest grains of the bed
+
+[time]
+start = 0
+step_duration = 0.1  # ka
+step_count = 50  # 5 ka in all
+sealevel = -100  # m
+sealevel_curve = [[0, -100]]  # constant
+
+[[dispersion]]
+diffusivity = [160.4, 369.7, 862.6]  # m2/ka, one per grain class
+level_curve = { include = "examples/62_armoured_gravel_bed/curves/disp_level.toml" }
+
+[[channel]]  # gravel-bed rivers with a mixed load
+# Waimakariri: 120 m3/s mean, 1520 m3/s mean flood, about 250 000 m3/a of
+# gravel; flood share for a bed of 0.5 %
+flood_share = 0.0035  # part of the time in flood
+mud_with_sand = 0.05  # gravel bars hold little mud (assumed)
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 5000, 1500, 0.008, 0.004, 0.002],
+]

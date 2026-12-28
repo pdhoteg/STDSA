@@ -1,0 +1,50 @@
+# Ria stability control: steep valley walls and a tide, with the increments that keep the schemes stable
+# Analog: the rias of Galicia (NW Spain) and the drowned valleys of south-west England (Fal, Dart)
+# Run from the repository folder:
+#   build/STDSA examples/56_ria_stability_control/run.toml
+
+title = "Ria stability control: steep valley walls and a tide, with the increments that keep the schemes stable"
+output = "examples/56_ria_stability_control/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/56_ria_stability_control/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0, 0.5, 0.5]
+
+[time]
+start = 0
+step_duration = 0.2  # ka
+step_count = 40  # 8 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[stability]  # increments and caps of the schemes
+height_tolerance = 0.005  # m: estimated height error of an increment of slope dispersion
+diffusion_number = 0.2  # at most per increment of soil creep (limit 0.25)
+cap_factor = 15  # on every cap of increments and passes
+on_limit = "warn"  # "stop": stop the run when a cap is reached
+
+[[dispersion]]
+diffusivity = [405.9, 759.2, 1624]  # m2/ka, one per grain class
+level_curve = { include = "examples/56_ria_stability_control/curves/disp_level.toml" }
+
+[[channel]]  # river
+# Small river of 20 m3/s, 0.04 Mt/a (assumed); 8 ka instead of 80, the time
+# since the sea rose; in flood 80 m3/s, 4 times the mean (assumed)
+flood_share = 0.0022  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 5000, 80, 0.0001, 0.0003, 0.0004],
+]
+
+[hillslope]  # soil creep on the plateau and walls
+diffusivity = 40  # m2/ka: soil creep on land
+
+[tide]  # semidiurnal tide; slow mud
+range = 6  # m, tidal range
+factor = 0.02  # m/ka, erosion rate scale
+critical_velocity = [1, 0.3, 0.07]  # m/s, per sediment

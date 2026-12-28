@@ -1,0 +1,57 @@
+# Lagoon ring: atoll on a subsiding volcanic cone
+# Analog: Enewetak / Bikini atolls, Marshall Islands
+# Run from the repository folder:
+#   build/STDSA examples/10_lagoon_ring/run.toml
+
+title = "Lagoon ring: atoll on a subsiding volcanic cone"
+output = "examples/10_lagoon_ring/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/10_lagoon_ring/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02, 1]  # mm
+base_fractions = [0, 0.2, 0.8, 0]
+roughness = [0, 0, 0, 0.16]  # m, of the reef; 0: from the grains
+
+[time]
+start = 0
+step_duration = 2  # ka
+step_count = 50  # 100 ka in all
+sealevel = 0  # m
+sealevel_curve = { include = "examples/10_lagoon_ring/curves/sealevel.toml" }
+rounds = 2  # waves and growth meet more often within a step
+
+[[dispersion]]
+diffusivity = [243.5, 455.5, 974.6, 300.1]  # m2/ka, one per grain class
+level_curve = { include = "examples/10_lagoon_ring/curves/disp_level.toml" }
+
+[[wave]]
+move_sediment = false  # the waves feed growth only
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time
+  [0, 1.5, 10, 0.0833333],
+  [30, 1.5, 10, 0.0833333],
+  [60, 1.5, 10, 0.0833333],
+  [90, 1.5, 10, 0.0833333],
+  [120, 1.5, 10, 0.0833333],
+  [150, 1.5, 10, 0.0833333],
+  [180, 1.5, 10, 0.0833333],
+  [210, 1.5, 10, 0.0833333],
+  [240, 1.5, 10, 0.0833333],
+  [270, 1.5, 10, 0.0833333],
+  [300, 1.5, 10, 0.0833333],
+  [330, 1.5, 10, 0.0833333],
+]
+
+[[growth]]
+factor = 1  # m/ka
+sed_id = 4
+light = { extinction = 0.08, surface = 2000, saturation = 200, tidal_depth = 1 }
+water_motion = { full_transfer = 25, still_water = 0.05, roughness = 0.16 }
+
+[[tectonics]]
+factor = -0.3  # m/ka, subsidence
+map = "examples/10_lagoon_ring/maps/subsidence.grid"

@@ -1,0 +1,38 @@
+# Ooid ramp: carbonate ramp without a rim
+# Analog: Trucial Coast ramp, Abu Dhabi (Persian Gulf)
+# Run from the repository folder:
+#   build/STDSA examples/08_ooid_ramp/run.toml
+
+title = "Ooid ramp: carbonate ramp without a rim"
+output = "examples/08_ooid_ramp/output/result.gridb"
+
+[grid]
+cellside = 500  # m
+
+[bathymetry]
+file = "examples/08_ooid_ramp/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02, 0.4]  # mm
+base_fractions = [0, 0.3, 0.7, 0]
+
+[time]
+start = 0
+step_duration = 0.2  # ka
+step_count = 50  # 10 ka in all
+sealevel = -10  # m
+sealevel_curve = { include = "examples/08_ooid_ramp/curves/sealevel.toml" }
+
+[[dispersion]]
+diffusivity = [405.9, 759.2, 1624, 658.7]  # m2/ka, one per grain class
+level_curve = { include = "examples/08_ooid_ramp/curves/disp_level.toml" }
+
+[[wave]]
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [90, 1, 5, 0.4],
+]
+
+[[growth]]
+factor = 0.3  # m/ka
+sed_id = 4
+light = { extinction = 0.08, surface = 2000, saturation = 200, tidal_depth = 1 }

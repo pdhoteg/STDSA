@@ -1,0 +1,43 @@
+# Shelf systems tracts: shoreline trajectory through a sea-level cycle
+# Analog: the shoreline-trajectory classes (Helland-Hansen and Martinsen 1996) and systems tracts (Catuneanu 2006) of late Quaternary shelf deltas built through a sea-level cycle, such as the forced-regressive wedges and lowstand deltas of the Rhone and Po shelves
+# Run from the repository folder:
+#   build/STDSA examples/60_shelf_systems_tracts/run.toml
+
+title = "Shelf systems tracts: shoreline trajectory through a sea-level cycle"
+output = "examples/60_shelf_systems_tracts/output/result.gridb"
+
+[grid]
+cellside = 500  # m
+
+[bathymetry]
+file = "examples/60_shelf_systems_tracts/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0, 0.4, 0.6]
+
+[time]
+start = 0
+step_duration = 2  # ka
+step_count = 55  # 110 ka in all
+sealevel = 0  # m
+sealevel_curve = { include = "examples/60_shelf_systems_tracts/curves/sealevel.toml" }
+
+[[dispersion]]
+diffusivity = [162.4, 303.7, 649.8]  # m2/ka, one per grain class
+level_curve = { include = "examples/60_shelf_systems_tracts/curves/disp_level.toml" }
+
+[[channel]]  # trunk river
+# River of 40 m3/s, 0.15 Mt/a (assumed); in flood 160 m3/s, 4 times the mean
+# (assumed)
+flood_share = 0.0058  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [500, 25000, 160, 0.0003, 0.0012, 0.0015],
+]
+
+[[tectonics]]
+factor = -0.02  # m/ka x map: basinward subsidence
+map = "examples/60_shelf_systems_tracts/maps/subsidence.grid"
+
+[sequence]  # shoreline trajectory and systems tracts
+file = "examples/60_shelf_systems_tracts/output/sequence.csv"

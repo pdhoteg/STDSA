@@ -1,0 +1,40 @@
+# Delta calibration: recovering supply, subsidence and sea level
+# Analog: Calibration of stratigraphic forward models to wells and seismic horizons (inversion of supply, accommodation and sea level); twin experiments test that the values can be recovered
+# Run from the repository folder:
+#   build/STDSA examples/51_delta_calibration/run.toml
+
+title = "Delta calibration: recovering supply, subsidence and sea level"
+output = "examples/51_delta_calibration/output/result.gridb"
+
+[grid]
+cellside = 500  # m
+
+[bathymetry]
+file = "examples/51_delta_calibration/maps/bathymetry.grid"
+
+[sediments]
+diameters = [2, 0.25, 0.02]  # mm
+base_fractions = [0, 0.3, 0.7]
+
+[time]
+start = 0
+step_duration = 0.14  # ka
+step_count = 50  # 7 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0], [7, 0]]  # m; the ensemble changes the level at the end
+
+[[dispersion]]
+diffusivity = [243.5, 455.5, 974.6]  # m2/ka, one per grain class
+level_curve = { include = "examples/51_delta_calibration/curves/disp_level.toml" }
+
+[[channel]]  # trunk river
+# Rhone: about 1700 m3/s and 7.4 Mt/a; in flood 4500 m3/s, 2.6 times the
+# mean (assumed)
+flood_share = 0.046  # part of the time in flood
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [500, 25000, 4500, 0.005, 0.035, 0.11],
+]
+
+[[tectonics]]
+factor = -1  # m/ka x map: basinward subsidence
+map = "examples/51_delta_calibration/maps/subsidence.grid"

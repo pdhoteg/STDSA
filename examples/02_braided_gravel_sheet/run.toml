@@ -1,0 +1,39 @@
+# Braided gravel sheet: high-load rivers on a steep plain
+# Analog: Canterbury Plains (Waimakariri and Rakaia rivers), New Zealand
+# Run from the repository folder:
+#   build/STDSA examples/02_braided_gravel_sheet/run.toml
+
+title = "Braided gravel sheet: high-load rivers on a steep plain"
+output = "examples/02_braided_gravel_sheet/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/02_braided_gravel_sheet/maps/bathymetry.grid"
+
+[sediments]
+diameters = [20, 0.5, 0.03]  # mm
+base_fractions = [0.2, 0.5, 0.3]
+
+[time]
+start = 0
+step_duration = 0.1  # ka
+step_count = 50  # 5 ka in all
+sealevel = -100  # m
+sealevel_curve = [[0, -100]]  # constant
+
+[[dispersion]]
+diffusivity = [121.8, 369.7, 862.6]  # m2/ka, one per grain class
+level_curve = { include = "examples/02_braided_gravel_sheet/curves/disp_level.toml" }
+
+[[channel]]  # braided rivers
+# Waimakariri: 120 m3/s mean, 1520 m3/s mean flood, about 250 000 m3/a of
+# gravel; second river (Rakaia): 200 m3/s mean, flood and load in proportion
+# (assumed); gravel of 20 mm; flood share for a bed of 0.5 %
+flood_share = 0.0035  # part of the time in flood
+mud_with_sand = 0.05  # gravel bars hold little mud (assumed)
+sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
+  [100, 3500, 1500, 0.008, 0.004, 0.002],
+  [100, 6500, 2500, 0.013, 0.0065, 0.0033],
+]

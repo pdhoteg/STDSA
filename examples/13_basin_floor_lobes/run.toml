@@ -1,0 +1,36 @@
+# Basin-floor lobe: sand carried through a canyon
+# Analog: Navy Fan, California Borderland (small, sand-rich), as a similar setting; no measured value is compared
+# Run from the repository folder:
+#   build/STDSA examples/13_basin_floor_lobes/run.toml
+
+title = "Basin-floor lobe: sand carried through a canyon"
+output = "examples/13_basin_floor_lobes/output/result.gridb"
+
+[grid]
+cellside = 100  # m
+
+[bathymetry]
+file = "examples/13_basin_floor_lobes/maps/bathymetry.grid"
+
+[sediments]
+diameters = [0.25, 0.12, 0.02]  # mm
+base_fractions = [0, 0.3, 0.7]
+active_layer = 0.1  # m
+
+[time]
+start = 0
+step_duration = 5  # ka
+step_count = 20  # 100 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[dispersion]]
+diffusivity = [162.4, 303.7, 649.8]  # m2/ka, one per grain class
+level_curve = { include = "examples/13_basin_floor_lobes/curves/disp_level.toml" }
+
+[[turbidity_current]]  # half fine sand, half mud (assumed)
+event_period = 1  # ka
+event_duration = 6  # hours
+sources = [  # x (m), y (m), width (m), water (m3/s), sediment of each type (m3/s)
+  [3500, 5000, 400, 12000, 0, 60, 60],
+]
