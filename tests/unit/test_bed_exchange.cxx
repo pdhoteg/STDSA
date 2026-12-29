@@ -303,7 +303,7 @@ void givenHeight() {
     const BedResult r =
       stdsa::exchangeBedTo(bed, below, load.data(), dz, m.data(), a);
 
-    // What is taken from the layers, by the rule of section 5
+    // What is taken from the layers
     std::vector<double> taken(n);
     for (int l = 0; l <= r.layers; ++l) {
       const double x = l < r.layers ? 1.0 : r.part;

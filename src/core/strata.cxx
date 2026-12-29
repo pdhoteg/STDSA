@@ -496,8 +496,11 @@ bool Strata::holds(long node, double thickness) const {
 /// Writes the result of an exchange into the column
 void Strata::commit(long node, const BedResult& result,
                     const BedArrays& arrays, double* load) {
-  std::copy(arrays.active, arrays.active + types_, activeOf(node));
-  std::copy(arrays.load, arrays.load + types_, load);
+  double* active = activeOf(node);
+  for (int k = 0; k < types_; ++k) {
+    active[k] = arrays.active[k];
+    load[k] = arrays.load[k];
+  }
   rockLost_[node] += result.rock;
   if (result.down > 0.0) {
     moveDown(node, depth_, result.down, arrays.down);

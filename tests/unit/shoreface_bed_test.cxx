@@ -17,10 +17,10 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    The balanced shoreface on the start beds of five examples (bare rock,
+    The balanced shoreface on the start beds of six examples (bare rock,
     islands, ponds and cliffs; tests/unit/shoreface_beds.h), one case each:
 
-      bed_05, bed_07, bed_20, bed_22, bed_57
+      bed_05, bed_07, bed_20, bed_22, bed_57, bed_49
                 one step of 2 ka: it finishes, no solve fails on a singular
                 pivot, each class closes within 1e-12 of the volume moved,
                 and the commit does what was solved. The heights are
@@ -31,6 +31,9 @@ Description
       bed_sources
                 bed 22 with two sources per class: each type closes, and
                 the heights are those of one source
+      bed_layers
+                bed 22 with 50 empty layers below: the same heights, bit by
+                bit, and no more than twice the time
       bed_threads
                 bed 57 on 1 and 18 threads gives the same bytes; the hash
                 is printed to compare compilers
@@ -168,6 +171,29 @@ int bedSources() {
   return check.result();
 }
 
+int bedLayers() {
+  Checks check;
+  RealRun one, two;
+  std::string error;
+#ifdef _OPENMP
+  omp_set_num_threads(1);
+#endif
+  if (!check(one.make(bedOf("22"), STDSA_TEST_DATA, error) &&
+                 two.make(bedOf("22"), STDSA_TEST_DATA, error),
+             error))
+    return 1;
+  for (int layer = 0; layer < 50; ++layer) two.strata.beginLayer();
+  if (!check(one.step(kStep, 1.0, error) && two.step(kStep, 1.0, error),
+             error))
+    return 1;
+  std::printf("50 empty layers: %.2f s, without them %.2f s\n", two.seconds,
+              one.seconds);
+  check(std::equal(one.top.begin(), one.top.end(), two.top.begin()),
+        "empty layers do not change the heights");
+  check(two.seconds <= 2.0 * one.seconds, "empty layers cost little");
+  return check.result();
+}
+
 int bedThreads() {
   Checks check;
   std::vector<unsigned char> first;
@@ -203,6 +229,7 @@ int main(int argc, char** argv) {
   const std::string name = argc > 1 ? argv[1] : "";
   if (name == "bed_threads") return bedThreads();
   if (name == "bed_sources") return bedSources();
+  if (name == "bed_layers") return bedLayers();
   for (const RealBed& b : kRealBeds)
     if (name == std::string("bed_") + b.name) return oneStep(b.name);
   std::printf("unknown case '%s'\n", name.c_str());

@@ -32,6 +32,7 @@ Description
 #include <vector>
 
 #include "core/types.h"
+#include "processes/piecewise.h"
 
 namespace stdsa {
 
@@ -105,14 +106,26 @@ double largestHeight(double k, double depth, double gamma);
 /// Fraction of broken waves Q_b for Hrms / H_m
 double brokenFraction(double ratio);
 
-/// Linear waves of one condition against depth, from a table: kh is interpolated linearly in sqrt(h), where it is nearly
-/// straight both in shallow water (kh ~ sqrt(h)) and toward deep water.
-/// Beyond the deep-water depth kh = omega² h / g exactly. The relative
-/// error of u_b and H_m is below 1e-4 at every depth (test "tables").
+/// The linear wave of one condition at one depth h
+struct WaveAtDepth {
+  double kh = 0;        // k h
+  double per_cg = 0;    // 1 / c_g, s/m
+  double largest = 0;   // H_m, m
+  double per_sinh = 0;  // 1 / sinh(k h)
+};
+
+/// Linear waves of one condition against depth. The parts of them that
+/// depend on sqrt(omega² h / g) alone are smooth and near 1 in shallow
+/// water: they come from piecewise polynomials, with a relative error below
+/// 1e-12 (test "tables"). Beyond the deep-water depth, k h = 20, the values
+/// are found directly.
 class DepthTable {
 public:
   DepthTable() = default;
   DepthTable(double period, double gamma);
+
+  /// The wave at depth h > 0
+  WaveAtDepth at(double depth) const;
 
   /// kh at depth h; 0 for h <= 0
   double kh(double depth) const;
@@ -121,9 +134,13 @@ public:
   /// H_m at depth h > 0, m
   double largestHeight(double depth) const;
 
+  double omega() const { return omega_; }
+
 private:
-  double omega_ = 0, gamma_ = 0, deep_ = 0, root_step_ = 0;
-  std::vector<double> kh_;  // at sqrt(h) = j * root_step_
+  double omega_ = 0, gamma_ = 0;
+  double deep_ = 0;  // depth from which on the water is deep, m
+  // kh, 1 / c_g, H_m and 1 / sinh kh by their shapes in shallow water
+  Piecewise<4> parts_;
 };
 
 /// Unit vector (east, north) the waves of azimuth A travel in, computed so

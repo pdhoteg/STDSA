@@ -1364,7 +1364,7 @@ def checkpoint_report(name, folder):
             head = h.read(64)
         magic, version, fp, step, time, rsize, rhash, ssize, shash = \
             struct.unpack('<8sIQidQQQQ', head)
-        ok = (magic == b'STDSACKP' and version == 7 and
+        ok = (magic == b'STDSACKP' and version == 8 and
               os.path.getsize(path) == 64 + ssize and rsize <= result)
         grow = '' if prev is None else f', +{(rsize - prev) / 1048576:.2f} MB'
         prev = rsize

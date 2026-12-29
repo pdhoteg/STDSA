@@ -155,10 +155,16 @@ const double kE1 = 71.0 / 57600.0, kE3 = -71.0 / 16695.0,
              kE4 = 71.0 / 1920.0, kE5 = -17253.0 / 339200.0,
              kE6 = 22.0 / 525.0, kE7 = -1.0 / 40.0;
 
-// Intervals of the depth tables. With kh linear in
-// sqrt(h) between the nodes the error of kh is below 5e-6 in deep water
-// and smaller in shallow, 20 times below the 1e-4 asked. A choice
-const int kTableIntervals = 1024;
+// Intervals of the piecewise polynomials of the depth and of Q_b. With 128
+// the largest relative errors are 3e-14 and 1.1e-13 (with 96 they were
+// 2.4e-13 and 4e-13)
+const int kDepthIntervals = 128;
+const int kBrokenIntervals = 128;
+
+// Swart's f_w is at most 0.3 (kSwartRough), so D_f <= 1/4 rho 0.3 u_b³. If
+// all of it over an increment is below this part of the flux it cannot
+// change the flux: half the last bit of a double is 1.1e-16 of it
+const double kNoLoss = 1.0e-17;
 
 /// kh from xi = omega² h / g by Newton's method on x tanh x = xi, from x
 double solveKh(double xi, double x) {
@@ -181,27 +187,6 @@ double startKh(double xi) {
   return xi * (1.0 + kSoulsbyDeep * dm::exp(2.0 - 2.0 * xi));
 }
 
-/// Linear wave at one depth
-struct Linear {
-  double k = 0, kh = 0, c = 0, cg = 0;
-};
-
-/// The linear wave at depth h > 0; `kh` is a start value for Newton's
-/// method and receives the new kh
-Linear linearWave(double omega, double h, double& kh) {
-  const double xi = omega * omega * h / kGravity;
-  kh = solveKh(xi, kh > 0.0 ? kh : startKh(xi));
-  Linear w;
-  w.kh = kh;
-  w.k = kh / h;
-  w.c = omega / w.k;
-  // n = 1/2 (1 + 2kh / sinh 2kh), 1/2 in deep water
-  const double n =
-      kh > kDeepKh ? 0.5 : 0.5 * (1.0 + 2.0 * kh / std::sinh(2.0 * kh));
-  w.cg = n * w.c;
-  return w;
-}
-
 /// Sum that carries the rounding error of each addition along (Neumaier)
 class Sum {
 public:
@@ -218,84 +203,154 @@ private:
   double lost_ = 0.0;
 };
 
+/// Q_b by the solution of its equation, see brokenFraction
+double solveBroken(double ratio) {
+  if (ratio >= 1.0) return 1.0;
+  const double b2 = ratio * ratio;
+  double lo = -1.0 / b2, hi = dm::log(b2);
+  const auto g = [b2](double q) { return 1.0 - dm::exp(q) + b2 * q; };
+  for (int i = 0; i < kBisections; ++i) {
+    const double mid = 0.5 * (lo + hi);  // middle of the bracket
+    if (g(mid) < 0.0) lo = mid; else hi = mid;
+  }
+  double q = 0.5 * (lo + hi);  // middle of the bracket
+  for (int i = 0; i < kBrokenSteps; ++i) {
+    const double e = dm::exp(q);
+    const double value = 1.0 - e + b2 * q;
+    if (value < 0.0) lo = q; else hi = q;
+    double next = q - value / (b2 - e);
+    if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);  // bisect
+    const double change = std::fabs(next - q);
+    q = next;
+    if (change <= kBrokenTolerance) break;
+  }
+  return dm::exp(q);
+}
+
+/// Q_b against H_m / Hrms, 1 to 1 / kLeastBreakingRatio. Against b² or
+/// 1 / b² a singularity at 0 would be nearer to the range
+const Piecewise<1>& brokenTable() {
+  static const Piecewise<1> table(
+      1.0, 1.0 / kLeastBreakingRatio, kBrokenIntervals,
+      [](double x, double* out) { out[0] = solveBroken(1.0 / x); });
+  return table;
+}
+
 /// Everything the increment of one node needs
 struct Increment {
-  double omega, period, gamma;
+  const DepthTable& table;
+  const Piecewise<1>& broken;
+  double period;
   double cos0, cosa;       // cos alpha0, cos alpha used
   double ks;               // roughness, m
   bool friction;
   double h0, h1, ds;       // depths at the start and at the node, length
-  mutable double kh = 0;   // last kh, the start of the next Newton solve
+  WaveAtDepth end;         // the wave at the node
 
-  /// D_b and D_f for flux F at distance s
-  void rates(double s, double flux, double& db, double& df) const {
-    const double h = h0 + (h1 - h0) * (s / ds);
-    const Linear w = linearWave(omega, h, kh);
-    const double f = std::max(flux, 0.0);
-    const double energy = f * cos0 / (w.cg * cosa);
-    // E = rho g Hrms² / 8
-    const double hrms = std::sqrt(8.0 * energy / (kRho * kGravity));
-    const double hm = largestHeight(w.k, h, gamma);
-    const double q = brokenFraction(hrms / hm);
-    // D_b = (alpha_B / 4) Q_b f rho g H_m² (BJ78, eq. 19)
-    db = kAlphaB / 4.0 * q * (1.0 / period) * kRho * kGravity * hm * hm;
-    df = 0.0;
+  /// Hrms² per flux and per 1 / c_g: E = F cos0 / (c_g cosa) = rho g H² / 8
+  double squarePerFlux() const {
+    return 8.0 * cos0 / (cosa * kRho * kGravity);
+  }
+
+  /// True if the flux passes the increment unchanged: no wave breaks and the
+  /// bed takes less than the last bit of the flux. With depth H_m rises and
+  /// u_b / Hrms falls, and 1 / c_g has no maximum between two depths, so the
+  /// ends bound all that lies between
+  bool passes(double flux) const {
+    const WaveAtDepth start = table.at(h0);
+    const double least = std::min(start.largest, end.largest);
+    const double square =
+        flux * squarePerFlux() * std::max(start.per_cg, end.per_cg);
+    if (square > kLeastBreakingRatio * kLeastBreakingRatio * least * least)
+      return false;
+    if (!friction) return true;
+    const double ub = 0.5 * table.omega() * std::sqrt(square) *
+                      std::max(start.per_sinh, end.per_sinh);
+    return 0.25 * kRho * kSwartRough * ub * ub * ub * ds <= kNoLoss * flux;
+  }
+
+  WaveAtDepth wave(double s) const {
+    return table.at(h0 + (h1 - h0) * (s / ds));
+  }
+
+  /// D_b and D_f for flux F where the wave is `w`
+  void rates(const WaveAtDepth& w, double flux, double& db,
+             double& df) const {
+    const double hrms =
+        std::sqrt(std::max(flux, 0.0) * squarePerFlux() * w.per_cg);
+    const double hm = w.largest;
+    db = df = 0.0;
+    if (hrms > kLeastBreakingRatio * hm) {
+      double q = 1.0;
+      if (hrms < hm) broken.values(hm / hrms, &q);
+      // D_b = (alpha_B / 4) Q_b f rho g H_m² (BJ78, eq. 19)
+      db = kAlphaB / 4.0 * q * (1.0 / period) * kRho * kGravity * hm * hm;
+    }
     if (friction) {
       // Heights above H_m are broken: they do not exist at the bed
       const double ub =
-          omega * std::min(hrms, hm) / (2.0 * std::sinh(w.kh));
+          0.5 * table.omega() * std::min(hrms, hm) * w.per_sinh;
       const double fw = swartFriction(ub, period, ks);
       df = 0.25 * kRho * fw * ub * ub * ub;  // 1/4 rho f_w u_b³ (Lowe 2005)
     }
   }
 
-  /// Derivative of (F, friction loss) at s
-  void derivative(double s, const double* y, double* dy) const {
+  /// Derivative of (F, breaking loss) where the wave is `w`
+  void derivative(const WaveAtDepth& w, const double* y, double* dy) const {
     double db, df;
-    rates(s, y[0], db, df);
+    rates(w, y[0], db, df);
     dy[0] = -(db + df);
-    dy[1] = df;
+    dy[1] = db;
   }
 
-  /// Integrates over ds from flux `start`. Returns false if the step
-  /// control does not finish.
+  /// Integrates over ds from flux `start`; `lost`: what breaking took. It is
+  /// summed itself, not found as the rest that friction leaves: where next
+  /// to nothing breaks that rest is rounding, and the mixing of the current
+  /// goes with its cube root. Returns false if the step control does not
+  /// finish.
   bool integrate(double start, double tolerance, double& flux,
                  double& lost) const {
     double y[2] = {start, 0.0};
     double k1[2], k2[2], k3[2], k4[2], k5[2], k6[2], k7[2], t[2], y5[2];
-    derivative(0.0, y, k1);
+    derivative(table.at(h0), y, k1);
     double s = 0.0;
     double h = ds;
     for (int steps = 0; steps < kMaxSteps; ++steps) {
       const bool last = s + h >= ds;
       if (last) h = ds - s;
       for (int i = 0; i < 2; ++i) t[i] = y[i] + h * (kA21 * k1[i]);
-      derivative(s + kC2 * h, t, k2);
+      derivative(wave(s + kC2 * h), t, k2);
       for (int i = 0; i < 2; ++i)
         t[i] = y[i] + h * (kA31 * k1[i] + kA32 * k2[i]);
-      derivative(s + kC3 * h, t, k3);
+      derivative(wave(s + kC3 * h), t, k3);
       for (int i = 0; i < 2; ++i)
         t[i] = y[i] + h * (kA41 * k1[i] + kA42 * k2[i] + kA43 * k3[i]);
-      derivative(s + kC4 * h, t, k4);
+      derivative(wave(s + kC4 * h), t, k4);
       for (int i = 0; i < 2; ++i)
         t[i] = y[i] + h * (kA51 * k1[i] + kA52 * k2[i] + kA53 * k3[i] +
                            kA54 * k4[i]);
-      derivative(s + kC5 * h, t, k5);
+      derivative(wave(s + kC5 * h), t, k5);
       for (int i = 0; i < 2; ++i)
         t[i] = y[i] + h * (kA61 * k1[i] + kA62 * k2[i] + kA63 * k3[i] +
                            kA64 * k4[i] + kA65 * k5[i]);
-      derivative(last ? ds : s + h, t, k6);
+      const WaveAtDepth there = last ? end : wave(s + h);
+      derivative(there, t, k6);
       for (int i = 0; i < 2; ++i)
         y5[i] = y[i] + h * (kB1 * k1[i] + kB3 * k3[i] + kB4 * k4[i] +
                             kB5 * k5[i] + kB6 * k6[i]);
-      derivative(last ? ds : s + h, y5, k7);
-      double error = 0.0;
-      for (int i = 0; i < 2; ++i) {
-        const double e = h * (kE1 * k1[i] + kE3 * k3[i] + kE4 * k4[i] +
-                              kE5 * k5[i] + kE6 * k6[i] + kE7 * k7[i]);
-        error = std::max(error, std::fabs(e));
-      }
+      derivative(there, y5, k7);
+      double e[2];
+      for (int i = 0; i < 2; ++i)
+        e[i] = h * (kE1 * k1[i] + kE3 * k3[i] + kE4 * k4[i] + kE5 * k5[i] +
+                    kE6 * k6[i] + kE7 * k7[i]);
+      // The errors of the flux and of the friction loss, -(e0 + e1)
+      const double error = std::max(std::fabs(e[0]), std::fabs(e[0] + e[1]));
       const bool accept = error <= tolerance;
+      if (accept && last) {
+        flux = std::max(y5[0], 0.0);
+        lost = y5[1];
+        return true;
+      }
       double factor = kGrowLimit;
       if (error > 0.0) {
         factor = std::min(kGrowLimit,
@@ -306,11 +361,6 @@ struct Increment {
       if (accept) {
         y[0] = y5[0];
         y[1] = y5[1];
-        if (last) {
-          flux = std::max(y[0], 0.0);
-          lost = y[1];
-          return true;
-        }
         s += h;
         k1[0] = k7[0];
         k1[1] = k7[1];
@@ -472,41 +522,57 @@ void turn(double angle, double& c, double& s) {
 double waveNumber(double period, double depth) {
   if (!(period > 0.0) || !(depth > 0.0) || !std::isfinite(depth)) return 0.0;
   const double omega = 2.0 * kPi / period;
-  double kh = 0.0;
-  return linearWave(omega, depth, kh).k;
+  const double xi = omega * omega * depth / kGravity;
+  return solveKh(xi, startKh(xi)) / depth;
 }
 
 DepthTable::DepthTable(double period, double gamma)
     : omega_(2.0 * kPi / period), gamma_(gamma) {
   // Deep water from xi = omega² h / g = kDeepKh on
   deep_ = kDeepKh * kGravity / (omega_ * omega_);
-  root_step_ = std::sqrt(deep_) / kTableIntervals;
-  kh_.assign(kTableIntervals + 1, 0.0);
-  double kh = 0.0;
-  for (int j = 1; j <= kTableIntervals; ++j) {
-    const double root = j * root_step_;
-    linearWave(omega_, root * root, kh);
-    kh_[j] = kh;
+  parts_ = Piecewise<4>(
+      0.0, std::sqrt(kDeepKh), kDepthIntervals, [gamma](double s, double* v) {
+        const double x = solveKh(s * s, startKh(s * s));
+        // n = 1/2 (1 + 2kh / sinh 2kh), c_g = n c
+        const double n = 0.5 * (1.0 + 2.0 * x / std::sinh(2.0 * x));
+        v[0] = x / s;
+        v[1] = x / (n * s);
+        v[2] = stdsa::largestHeight(x, 1.0, gamma);  // H_m / h, k h = x
+        v[3] = s / std::sinh(x);
+      });
+}
+
+WaveAtDepth DepthTable::at(double depth) const {
+  WaveAtDepth w;
+  if (depth >= deep_) {
+    const double k = omega_ * omega_ / kGravity;
+    w.kh = k * depth;
+    w.per_cg = 2.0 * k / omega_;
+    w.largest = stdsa::largestHeight(k, depth, gamma_);
+    w.per_sinh = 1.0 / std::sinh(w.kh);
+    return w;
   }
+  const double s = omega_ * std::sqrt(depth / kGravity);
+  double v[4];
+  parts_.values(s, v);
+  w.kh = v[0] * s;
+  w.per_cg = v[1] * s / (omega_ * depth);  // 1 / c_g = k / (omega n)
+  w.largest = v[2] * depth;
+  w.per_sinh = v[3] / s;
+  return w;
 }
 
 double DepthTable::kh(double depth) const {
-  if (!(depth > 0.0)) return 0.0;
-  if (depth >= deep_) return omega_ * omega_ * depth / kGravity;
-  const double place = std::sqrt(depth) / root_step_;
-  const int j = std::min(static_cast<int>(place), kTableIntervals - 1);
-  const double part = place - j;
-  return kh_[j] + part * (kh_[j + 1] - kh_[j]);
+  return depth > 0.0 ? at(depth).kh : 0.0;
 }
 
 double DepthTable::orbital(double hrms, double depth) const {
   // u_b = omega Hrms / (2 sinh kh), Soulsby (1997), eq. 53
-  return omega_ * hrms / (2.0 * std::sinh(kh(depth)));
+  return 0.5 * omega_ * hrms * at(depth).per_sinh;
 }
 
 double DepthTable::largestHeight(double depth) const {
-  const double k = kh(depth) / depth;
-  return stdsa::largestHeight(k, depth, gamma_);
+  return at(depth).largest;
 }
 
 double breakerIndex(double height, double period) {
@@ -524,28 +590,13 @@ double largestHeight(double k, double depth, double gamma) {
 /// G is increasing on (-1/b², ln b²), negative at the lower end and
 /// positive at the upper; the root there is the Q_b in (0, b²). Bisection
 /// narrows the bracket, then Newton's method, kept inside it, converges.
+/// It is solved once at the points of a piecewise polynomial.
 double brokenFraction(double ratio) {
   if (!(ratio > kLeastBreakingRatio)) return 0.0;
   if (ratio >= 1.0) return 1.0;
-  const double b2 = ratio * ratio;
-  double lo = -1.0 / b2, hi = dm::log(b2);
-  const auto g = [b2](double q) { return 1.0 - dm::exp(q) + b2 * q; };
-  for (int i = 0; i < kBisections; ++i) {
-    const double mid = 0.5 * (lo + hi);  // middle of the bracket
-    if (g(mid) < 0.0) lo = mid; else hi = mid;
-  }
-  double q = 0.5 * (lo + hi);  // middle of the bracket
-  for (int i = 0; i < kBrokenSteps; ++i) {
-    const double e = dm::exp(q);
-    const double value = 1.0 - e + b2 * q;
-    if (value < 0.0) lo = q; else hi = q;
-    double next = q - value / (b2 - e);
-    if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);  // bisect
-    const double change = std::fabs(next - q);
-    q = next;
-    if (change <= kBrokenTolerance) break;
-  }
-  return dm::exp(q);
+  double q;
+  brokenTable().values(1.0 / ratio, &q);
+  return q;
 }
 
 void waveDirection(double azimuth, double& dx, double& dy) {
@@ -742,6 +793,8 @@ bool waveField(const Grid& bed, const Grid& roughness,
   const double f0 = kRho * kGravity * hrms0 * hrms0 * c0 / 16.0;
   const double gamma = breakerIndex(condition.height, T);
   const double tolerance = kStepTolerance * f0;
+  const DepthTable table(T, gamma);
+  const Piecewise<1>& broken = brokenTable();
   double dx, dy;
   waveDirection(condition.azimuth, dx, dy);
 
@@ -853,8 +906,8 @@ bool waveField(const Grid& bed, const Grid& roughness,
       curDry[p] = 0;
 
       // Angles against the contours
-      double kh = 0.0;
-      const Linear w = linearWave(omega, h, kh);
+      const WaveAtDepth w = table.at(h);
+      const double celerity = omega * h / w.kh;
       const double nxv = result.normal_x[i], nyv = result.normal_y[i];
       const double cosDot = nxv * dx + nyv * dy;
       const double sinCross = nxv * dy - nyv * dx;
@@ -863,14 +916,14 @@ bool waveField(const Grid& bed, const Grid& roughness,
       double cos0, sin0;
       turn(alpha0, cos0, sin0);
       const double alpha = std::asin(
-          std::min(1.0, std::max(-1.0, sin0 * w.c / c0)));
+          std::min(1.0, std::max(-1.0, sin0 * celerity / c0)));
       const double used =
           blend >= 1.0 ? alpha : alpha0 + blend * (alpha - alpha0);
       double cosUsed, sinUsed;
       turn(used, cosUsed, sinUsed);
       result.dir_x[i] = nxv * cosUsed - nyv * sinUsed;
       result.dir_y[i] = nxv * sinUsed + nyv * cosUsed;
-      result.celerity[i] = w.c;
+      result.celerity[i] = celerity;
 
       if (!(cosUsed > 0.0)) {
         // No part toward the shore: the energy leaves the field here
@@ -881,36 +934,35 @@ bool waveField(const Grid& bed, const Grid& roughness,
       }
 
       // Losses along the increment
-      double fNode = fStart, lostFriction = 0.0;
+      double fNode = fStart, lostBreaking = 0.0;
       if (!first && fStart > 0.0) {
-        Increment inc{omega, T,       gamma,  cos0,
-                      cosUsed, roughness[i], settings.bed_friction,
-                      hStart, h,       ds};
-        if (!inc.integrate(fStart, tolerance, fNode, lostFriction)) {
+        const Increment inc{table, broken, T, cos0, cosUsed, roughness[i],
+                            settings.bed_friction, hStart, h, ds, w};
+        if (!inc.passes(fStart) &&
+            !inc.integrate(fStart, tolerance, fNode, lostBreaking)) {
           failed[p] = 1;
           continue;
         }
       }
 
       // Limit to H_m at the node
-      double energy = fNode * cos0 / (w.cg * cosUsed);
+      double energy = fNode * cos0 * w.per_cg / cosUsed;
       double hrms = std::sqrt(8.0 * energy / (kRho * kGravity));  // E = rho g H² / 8
-      const double hm = largestHeight(w.k, h, gamma);
+      const double hm = w.largest;
       if (hrms > hm) {
         hrms = hm;
         energy = kRho * kGravity * hm * hm / 8.0;  // E = rho g H² / 8
-        fNode = std::min(fNode, energy * w.cg * cosUsed / cos0);
+        const double most = energy * cosUsed / (w.per_cg * cos0);
+        lostBreaking += std::max(0.0, fNode - most);
+        fNode = std::min(fNode, most);
       }
       curF[p] = fNode;
 
       const double total = (fStart - fNode) / ds;
-      double df = lostFriction / ds;
-      double db = total - df;
-      if (db < 0.0) {
-        db = 0.0;
-        df = total;
-      }
-      const double ub = omega * hrms / (2.0 * std::sinh(w.kh));
+      const double db = std::max(0.0, lostBreaking / ds);
+      const double df =
+          settings.bed_friction ? std::max(0.0, total - db) : 0.0;
+      const double ub = 0.5 * omega * hrms * w.per_sinh;
       result.energy[i] = energy;
       result.hrms[i] = hrms;
       result.orbital[i] = ub;

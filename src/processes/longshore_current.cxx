@@ -23,8 +23,9 @@ Description
     Current: for each component, -div(rho h nu_t grad V) + R V = G with
     R = sum tau rho (2/pi) c_f u_*, finite volumes on the faces between
     nodes, the face coefficient the mean of its two nodes (a dry node
-    counts with 0 and holds V = 0), no face beyond the grid edges. The
-    system is solved as in core/five_point.h.
+    counts with 0 and holds V = 0), no face beyond the grid edges. In less
+    than 0.1 m of water the push G fades out with the depth. The system is
+    solved as in core/five_point.h.
 \*---------------------------------------------------------------------------*/
 
 #include "processes/longshore_current.h"
@@ -40,6 +41,15 @@ namespace stdsa {
 using namespace wave;
 
 namespace {
+
+// Below this depth the push of the waves fades out with the depth, in a
+// straight line to 0, m. The waves give a node all they lose on the way to
+// it, however little water it has, so the push stays when the depth goes to
+// 0. The friction falls about with the square root of the depth, and the
+// speed, push over friction, would rise as its inverse. With the fade the
+// push falls faster than the friction, and the speed goes to 0. The depth is
+// a choice, the one at which the faces of the routing begin to close
+const double kPushDepth = 0.1;
 
 bool sameSize(const Grid& a, int nx, int ny) {
   return static_cast<int>(a.n_rows) == nx && static_cast<int>(a.n_cols) == ny;
@@ -96,6 +106,7 @@ bool longshoreCurrent(const Grid& bed,
   for (long i = 0; i < n; ++i) {
     const double h = settings.sea_level - bed[i];
     if (!(h > 0.0)) continue;
+    const double fade = std::min(1.0, h / kPushDepth);
     double breaking = 0.0;
     for (std::size_t c = 0; c < fields.size(); ++c) {
       const WaveFieldResult& f = fields[c];
@@ -108,7 +119,8 @@ bool longshoreCurrent(const Grid& bed,
         const double along = f.dir_x[i] * tx + f.dir_y[i] * ty;
         // Weighted by the flat-bed blend w of the angle:
         // where the contours come from rounding they drive nothing
-        const double force = tau * (loss / cel) * along * f.contours[i];
+        const double force =
+            fade * (tau * (loss / cel) * along * f.contours[i]);
         gx[i] += force * tx;
         gy[i] += force * ty;
       }

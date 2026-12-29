@@ -27,11 +27,13 @@ Description
     and z_j = beta (x_j - 1) / 2 = -beta sin^2(theta_j / 2), a form without
     the cancellation of x_j - 1 near x = 1. n theta_j is pi k / (2N) with
     k = n (2j + 1) mod 4N, so one table of 4N cosines serves all terms.
+    Every second entry of the table for 2N points is the table for N, to the
+    last bit, because the arguments differ by exact factors of 2. So only the
+    table of the largest N so far is kept.
 \*---------------------------------------------------------------------------*/
 
 #include "core/phi_series.h"
 
-#include <algorithm>
 #include <cmath>
 
 #include "core/detmath.h"
@@ -62,13 +64,28 @@ double phi1(double z) {
 } // namespace
 
 void PhiSeries::setTable(int points) {
-  if (tablePoints_ == points) return;
+  if (tablePoints_ >= points) return;
   const int size = 4 * points;  // the period of k in cos(pi k / (2N))
   cosines_.resize(size);
   for (int k = 0; k < size; ++k) {
     cosines_[k] = dm::cos(kPi * k / (2.0 * points));
   }
   tablePoints_ = points;
+}
+
+/// c_k for `points` points from `values_`
+double PhiSeries::coefficient(int points, int k) const {
+  const int stride = tablePoints_ / points;
+  const int period = 4 * tablePoints_;  // of the table
+  int index = k * stride;               // k (2j + 1) mod 4N for j = 0
+  const int step = 2 * index;           // below 4N
+  double sum = 0.0;
+  for (int j = 0; j < points; ++j) {
+    sum += values_[j] * cosines_[index];
+    index += step;
+    if (index >= period) index -= period;
+  }
+  return sum * (2.0 / points);
 }
 
 bool PhiSeries::fit(double beta) {
@@ -81,23 +98,15 @@ bool PhiSeries::fit(double beta) {
       const double s = dm::sin(kPi * (2 * j + 1) / (4.0 * n));
       values_[j] = phi1(-beta * (s * s));
     }
-    const int period = 4 * n;
-    for (int k = 0; k < n; ++k) {
-      int index = k;          // k (2j + 1) mod 4N for j = 0
-      const int step = 2 * k; // below 4N
-      double sum = 0.0;
-      for (int j = 0; j < n; ++j) {
-        sum += values_[j] * cosines_[index];
-        index += step;
-        if (index >= period) index -= period;
-      }
-      coefficients_[k] = sum * (2.0 / n);
+    // The upper half first: one large term there shows that N is too small,
+    // and it is nearly always the first one
+    bool enough = true;
+    for (int k = n / 2; k < n && enough; ++k) {
+      coefficients_[k] = coefficient(n, k);
+      enough = !(std::fabs(coefficients_[k]) > kAliased);
     }
-    double upper = 0.0;
-    for (int k = n / 2; k < n; ++k) {
-      upper = std::max(upper, std::fabs(coefficients_[k]));
-    }
-    if (upper > kAliased) continue;
+    if (!enough) continue;
+    for (int k = 0; k < n / 2; ++k) coefficients_[k] = coefficient(n, k);
 
     // Cut: keep a[0 .. last], with the dropped magnitudes summing to at
     // most kTail

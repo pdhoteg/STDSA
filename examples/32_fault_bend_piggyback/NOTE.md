@@ -6,7 +6,7 @@
 
 **Nearest analog.** piggy-back (thrust-top) basins of the south-central Pyrenees (Ager and Tremp basins on the Montsec sheet) and the Pine Mountain thrust sheet, Appalachians.
 
-**What to check.** The log gives 0.42 m of uplift per m of slip (sin 25) between the surface ends of the two axial surfaces, 0.9 to 4.7 km west of the trace (x = 1.3 to 5.1 km), none elsewhere. The sheet moves 800 m east in 100 ka (lateral offset of the base 0.8 km, up to 1 km where a column is stretched at the front of the ramp): the ground lifted over the ramp is carried off it, so a flat-crested anticline about 340 m high forms between a back limb at x = 1.3-2 km and a forelimb pushed east to x = 5-6 km (west-east section at y = 5 km). The forelimb sheds a strip up to 103 m thick at its foot, and sediment is caught at the back limb; the rivers cut through the fold and spread 25 m of gravel, sand and mud over the plain in front of it (2.9 km3 in all).
+**What to check.** The log gives 0.42 m of uplift per m of slip (sin 25) between the surface ends of the two axial surfaces, 0.9 to 4.7 km west of the trace (x = 1.3 to 5.1 km), none elsewhere. The sheet moves 800 m east in 100 ka (lateral offset of the base 0.8 km, up to 1 km where a column is stretched at the front of the ramp): the ground lifted over the ramp is carried off it, so a flat-crested anticline about 340 m high forms between a back limb at x = 1.3-2 km and a forelimb pushed east to x = 5-6 km (west-east section at y = 5 km). The forelimb sheds a strip up to 97 m thick at its foot, and sediment is caught at the back limb; the rivers cut through the fold and spread 25 m of gravel, sand and mud over the plain in front of it (2.8 km3 in all).
 
 Run (from the repository folder):
 

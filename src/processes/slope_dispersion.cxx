@@ -38,19 +38,36 @@ namespace {
 const long kParallelNodes = 1024;
 #endif
 
-/// Value of a curve at x: 1 if empty, linear between the points, constant
-/// beyond the ends. Of two points with the same x the later one counts.
+/// Values of a curve: 1 if empty, linear between the points, constant beyond
+/// the ends. Of two points with the same x the later one counts.
+class CurveReader {
+public:
+  explicit CurveReader(const Curve& curve) : curve_(curve) {}
+
+  double at(double x) {
+    if (curve_.empty()) return 1.0;
+    if (!(x > curve_.front().x)) return curve_.front().y;
+    if (!(x < curve_.back().x)) return curve_.back().y;
+    // The segment with a.x <= x < b.x, of which there is one. Neighbouring
+    // nodes have nearly the same height, so the last one is tried first.
+    if (!(curve_[after_ - 1].x <= x && x < curve_[after_].x)) {
+      after_ = std::upper_bound(
+                 curve_.begin(), curve_.end(), x,
+                 [](double value, const Point& p) { return value < p.x; }) -
+               curve_.begin();
+    }
+    const Point& b = curve_[after_];
+    const Point& a = curve_[after_ - 1];
+    return a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x));
+  }
+
+private:
+  const Curve& curve_;
+  std::size_t after_ = 1;  // the point at the end of the last segment
+};
+
 double curveAt(const Curve& curve, double x) {
-  if (curve.empty()) return 1.0;
-  if (!(x > curve.front().x)) return curve.front().y;
-  if (!(x < curve.back().x)) return curve.back().y;
-  // First point beyond x; the one before it is at or below x
-  const auto after = std::upper_bound(
-    curve.begin(), curve.end(), x,
-    [](double value, const Point& p) { return value < p.x; });
-  const Point& b = *after;
-  const Point& a = *(after - 1);
-  return a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x));
+  return CurveReader(curve).at(x);
 }
 
 std::string groupName(std::size_t g) {
@@ -87,14 +104,17 @@ void slopeDiffusivity(const std::vector<SlopeDispersionGroup>& groups,
   std::fill(d, d + nodes * classes, 0.0);
   for (const SlopeDispersionGroup& group : groups) {
     const double inTime = curveAt(group.time_curve, time);
+    if (inTime == 0.0) continue;  // the group adds 0
     const bool one = group.diffusivity.size() == 1;
     const double* given = group.diffusivity.data();
+    CurveReader level(group.level_curve);
     const double* map = group.map.is_empty() ? nullptr : group.map.memptr();
 #ifdef _OPENMP
-#pragma omp parallel for schedule(static) if (nodes >= kParallelNodes)
+#pragma omp parallel for schedule(static) firstprivate(level) \
+    if (nodes >= kParallelNodes)
 #endif
     for (long i = 0; i < nodes; ++i) {
-      const double factor = curveAt(group.level_curve, h[i] - sea) * inTime *
+      const double factor = level.at(h[i] - sea) * inTime *
                             (map ? map[i] : 1.0);
       double* row = d + i * classes;
       for (int k = 0; k < classes; ++k) {

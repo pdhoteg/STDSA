@@ -17,7 +17,7 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Time and memory of the sediment columns, first three rows of section 8
+    Time and memory of the sediment columns
 
     Usage: measure exchange | begin | memory
 \*---------------------------------------------------------------------------*/

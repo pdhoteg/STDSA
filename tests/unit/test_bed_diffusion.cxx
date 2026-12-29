@@ -21,13 +21,15 @@ Description
 
     Usage: test_bed_diffusion <case> [part]. The cases are cosine, step,
     shelf (part: still or falling), volume (part: 0 to 3, a hundred random
-    grids each), extremes, passive, sorting, rock, timespace and threads.
+    grids each), extremes, passive, sorting, rock, timespace, bound, carried,
+    guess and threads (part: the largest number of threads, 18 if missing).
     Expected values come from the equations: the decay of an eigenvector of
     the discrete operator, the erfc solution of a step, the budget of each
     type, the maximum principle and the fractions that cannot change.
 \*---------------------------------------------------------------------------*/
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -312,7 +314,8 @@ private:
   std::uint64_t state_;
 };
 
-bool randomCase(int seed, Checks& check, double& worst, int& increments) {
+bool randomCase(int seed, Checks& check, double& worst, int& increments,
+                std::vector<unsigned char>* result = nullptr) {
   Random r(1000003ull * seed + 17);
   int nx = 1 + r.below(12), ny = 1 + r.below(12);
   if (nx * ny < 2) nx = 2;
@@ -413,6 +416,7 @@ bool randomCase(int seed, Checks& check, double& worst, int& increments) {
   check(top.min() >= start.min() - 1.0e-9 &&
           top.max() <= start.max() + 1.0e-9,
         name + ": no new extremes");
+  if (result) *result = test::bytes(top, strata);
   return true;
 }
 
@@ -420,7 +424,7 @@ int testVolume(int part) {
   Checks check;
   double worst = 0.0;
   int increments = 0;
-  const int perPart = 100;  // 400 grids in four parts (section 8)
+  const int perPart = 100;  // 400 grids in four parts
   for (int seed = part * perPart; seed < (part + 1) * perPart; ++seed) {
     randomCase(seed, check, worst, increments);
   }
@@ -682,12 +686,209 @@ int testTimeSpace() {
   return check.result();
 }
 
+// Increments carried from call to call -------------------------------------
+
+/// Sums over the calls of a run
+struct RunTotals {
+  int increments = 0;
+  int rejected = 0;
+  double seconds = 0.0;
+};
+
+const int kReliefNx = 60, kReliefNy = 30;  // enough nodes for threads
+
+/// 50 calls of 1 ka on a shelf with a relief, a swinging sea level and
+/// uplift between the calls
+RunTotals carriedRun(Checks& check, bool carried, double tolerance, Grid& top,
+                     Strata& strata, double& closure) {
+  makeLayers(kReliefNx, kReliefNy, 2, 0.5, 1,
+             [](long, int, double* v) { v[0] = 60.0, v[1] = 40.0; }, strata);
+  top.set_size(kReliefNx, kReliefNy);
+  for (int iy = 0; iy < kReliefNy; ++iy) {
+    for (int ix = 0; ix < kReliefNx; ++ix) {
+      top(ix, iy) = 40.0 - 1.5 * ix + 3.0 * std::sin(0.5 * ix) +
+                    3.0 * std::cos(0.4 * iy + 0.1 * ix);
+    }
+  }
+  std::vector<SlopeDispersionGroup> groups(1);
+  groups[0].diffusivity = {3.0e5, 2.0e6};
+  groups[0].level_curve = {{-60, 0.2}, {-15, 0.6}, {-5, 1}, {0, 1}, {20, 0.5}};
+  Curve sea;
+  const int calls = 50;
+  for (int t = 0; t <= calls; ++t) {
+    sea.push_back(Point(t, 10.0 * std::sin(0.3 * t)));
+  }
+  const DiffusivityAt d = [groups, sea](double time, const Grid& h,
+                                        double* out) {
+    slopeDiffusivity(groups, sea, time, h, 2, out);
+  };
+  const Grid start = top;
+  const std::vector<double> before = test::budget(strata);
+  const std::vector<double> lost0 = test::rockLost(strata);
+  RunTotals totals;
+  DiffusionSettings settings;
+  settings.cellside = 500.0;
+  settings.height_tolerance = tolerance;
+  for (int c = 0; c < calls; ++c) {
+    for (int iy = 0; iy < kReliefNy; ++iy) {
+      for (int ix = 0; ix < kReliefNx; ++ix) {
+        top(ix, iy) += 0.3 * std::sin(0.5 * ix + 0.1 * c);  // uplift, m
+      }
+    }
+    DiffusionReport report;
+    std::string error;
+    const auto from = std::chrono::steady_clock::now();
+    const bool ok = diffuse(top, strata, c, c + 1.0, d, settings, report,
+                            error);
+    totals.seconds += std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - from).count();
+    if (!check(ok, "carried: diffuse fails: " + error)) break;
+    totals.increments += report.increments;
+    totals.rejected += report.rejected;
+    if (carried) settings.first_increment = report.next_increment;
+  }
+  closure = test::checkVolume(check, "carried", before, strata, start, top,
+                              lost0, true);
+  return totals;
+}
+
+int testCarried() {
+  Checks check;
+  Grid finest;
+  Strata strata;
+  double closure = 0.0;
+  carriedRun(check, false, 1.0e-5, finest, strata, closure);  // reference
+  for (double eps : {0.1, 0.01, 0.001}) {
+    Grid whole, carry;
+    const RunTotals a = carriedRun(check, false, eps, whole, strata, closure);
+    const RunTotals b = carriedRun(check, true, eps, carry, strata, closure);
+    const double diff = arma::abs(whole - carry).max();
+    std::printf("carried: eps %.0e m: whole span first %d increments and %d "
+                "rejected (%.3f s), carried %d and %d (%.3f s); beds differ "
+                "by %.2e m; errors %.2e and %.2e m; closure %.1e\n",
+                eps, a.increments, a.rejected, a.seconds, b.increments,
+                b.rejected, b.seconds, diff, arma::abs(whole - finest).max(),
+                arma::abs(carry - finest).max(), closure);
+    // The error of 50 calls is far above 0.001 m with either start, as eps
+    // holds for one increment. So at that eps the beds are compared with
+    // the error itself.
+    const double error = arma::abs(whole - finest).max();
+    check(diff < std::max(eps, error / 2.0),
+          "carried: beds differ by " + num(diff));
+    if (a.rejected <= 5) continue;  // hardly anything to save
+    check(b.rejected < a.rejected, "carried: no rejected attempt is saved");
+    check(b.increments + b.rejected < a.increments + a.rejected,
+          "carried: no attempt is saved");
+  }
+  return check.result();
+}
+
+/// Lengths of the first attempt that do not fit: too long after a sudden
+/// rise of D, too short, longer than the span, not valid
+int testGuess() {
+  Checks check;
+  // One run up to the time of the rise, then a call with D 100 times larger
+  const auto scaled = [](double factor) -> DiffusivityAt {
+    std::vector<SlopeDispersionGroup> groups(1);
+    groups[0].diffusivity = {2.0e4 * factor};
+    groups[0].level_curve = shelfCurve();
+    return [groups](double time, const Grid& h, double* out) {
+      slopeDiffusivity(groups, {}, time, h, 1, out);
+    };
+  };
+  Checks quiet;
+  Strata strata;
+  Grid top;
+  DiffusionReport report;
+  shelfRun(0.01, false, 1, top, strata, report, quiet);
+  DiffusionSettings settings;
+  settings.cellside = 250.0;
+  std::string error;
+  const double carried = report.next_increment;
+  check(carried > 0.0, "guess: no next increment");
+  Grid reference, whole;
+  int rejected = 0;  // of the whole span first
+  for (int c = 0; c < 3; ++c) {
+    Grid t = top;
+    Strata s = strata;
+    settings.height_tolerance = c == 0 ? 1.0e-5 : 0.01;
+    settings.first_increment = c == 2 ? carried : 0.0;
+    const std::vector<double> before = test::budget(s);
+    const std::vector<double> lost0 = test::rockLost(s);
+    check(diffuse(t, s, 10.0, 11.0, scaled(100.0), settings, report, error),
+          "guess: diffuse fails after the rise: " + error);
+    check(report.largest_beta <= 2000.0, "guess: beta above 2000");
+    test::checkVolume(check, "guess", before, s, top, t, lost0, true);
+    if (c == 0) {
+      reference = t;
+      continue;
+    }
+    const double off = arma::abs(t - reference).max();
+    std::printf("guess: D times 100, first attempt %s: %d increments, %d "
+                "rejected, error %.2e m, next increment %.2e ka\n",
+                c == 2 ? "carried" : "whole span", report.increments,
+                report.rejected, off, report.next_increment);
+    check(off <= 0.01, "guess: error after the rise " + num(off));
+    if (c == 1) {
+      whole = t;
+      rejected = report.rejected;
+    }
+    if (c == 2) {
+      check(report.next_increment < carried, "guess: length did not adapt");
+      check(report.rejected <= rejected, "guess: more attempts rejected");
+      check(arma::abs(t - whole).max() < 0.01, "guess: beds differ");
+    }
+  }
+
+  // Constant D: e = 0, so an increment doubles. From 2^-10 of the span the
+  // sum 1 + 2 + 4 ... passes 2^10 with the 11th increment at the latest.
+  const auto plain = [&](double first, double span, Grid& t, Strata& s) {
+    settings.height_tolerance = 0.01;
+    settings.first_increment = first;
+    check(diffuse(t, s, 0.0, span, constantDiffusivity({2.0e4}), settings,
+                  report, error),
+          "guess: " + error);
+  };
+  Grid a = top, b = top;
+  Strata sa = strata, sb = strata;
+  plain(0.0, 1.0, a, sa);
+  check(report.increments == 1 && report.next_increment == 2.0,
+        "guess: the next increment is not twice the span");
+  plain(1.0 / 1024.0, 1.0, b, sb);
+  std::printf("guess: first attempt 2^-10 of the span: %d increments, next "
+              "%.4f ka, beds differ by %.1e m\n",
+              report.increments, report.next_increment,
+              arma::abs(a - b).max());
+  check(report.increments <= 11, "guess: slow growth");
+  check(report.next_increment >= 0.5, "guess: the length does not recover");
+  check(arma::abs(a - b).max() <= 1.0e-10, "guess: beds differ");
+  // Longer than the span: the same bytes as the whole span, and the length
+  // is kept for the next call
+  Grid c = top;
+  Strata sc = strata;
+  plain(30.0, 1.0, c, sc);
+  check(test::bytes(c, sc) == test::bytes(a, sa),
+        "guess: a longer first attempt differs from the whole span");
+  check(report.next_increment == 30.0, "guess: the end shortened the length");
+  // An empty span keeps it as well
+  plain(3.0, 0.0, c, sc);
+  check(report.next_increment == 3.0, "guess: lost in an empty span");
+  for (double bad : {-1.0, static_cast<double>(NAN), HUGE_VAL}) {
+    settings.first_increment = bad;
+    check(!diffuse(c, sc, 0.0, 1.0, constantDiffusivity({2.0e4}), settings,
+                   report, error),
+          "guess: a first increment that is not valid is not refused");
+  }
+  std::printf("refused (first increment): %s\n", error.c_str());
+  return check.result();
+}
+
 // Threads ------------------------------------------------------------------
 
-int testThreads() {
+int testThreads(int largest) {
   Checks check;
 #ifdef _OPENMP
-  const int counts[] = {1, 4, 18};
+  const int counts[] = {1, 4, largest};
   std::vector<unsigned char> first[3];
   for (int c = 0; c < 3; ++c) {
     omp_set_num_threads(counts[c]);
@@ -708,13 +909,23 @@ int testThreads() {
       const std::vector<unsigned char> b = test::bytes(top, strata);
       all.insert(all.end(), b.begin(), b.end());
     }
+    {
+      Grid top;
+      Strata strata;
+      double closure = 0.0;
+      carriedRun(check, true, 0.01, top, strata, closure);
+      const std::vector<unsigned char> b = test::bytes(top, strata);
+      all.insert(all.end(), b.begin(), b.end());
+    }
     first[c] = all;
     std::printf("threads: %d threads, %zu bytes of heights and layers\n",
                 counts[c], all.size());
   }
   check(first[1] == first[0], "threads: 4 threads differ from 1");
-  check(first[2] == first[0], "threads: 18 threads differ from 1");
+  check(first[2] == first[0], "threads: " + std::to_string(largest) +
+                                  " threads differ from 1");
 #else
+  (void)largest;
   std::printf("threads: built without OpenMP, nothing runs in parallel\n");
 #endif
   return check.result();
@@ -789,7 +1000,8 @@ int testBound() {
 }
 
 /// Writes the bytes of the final heights and layers of the cosine and shelf
-/// cases, for a comparison between compilers and thread counts
+/// cases and the random grids, for a comparison between compilers, thread
+/// counts and versions
 int dump(const std::string& file) {
   Checks check;
   std::vector<unsigned char> all;
@@ -810,6 +1022,13 @@ int dump(const std::string& file) {
       const std::vector<unsigned char> b = test::bytes(top, strata);
       all.insert(all.end(), b.begin(), b.end());
     }
+  }
+  for (int seed = 0; seed < 400; ++seed) {  // all random grids
+    double worst = 0.0;
+    int increments = 0;
+    std::vector<unsigned char> b;
+    randomCase(seed, check, worst, increments, &b);
+    all.insert(all.end(), b.begin(), b.end());
   }
   std::FILE* out = std::fopen(file.c_str(), "wb");
   if (!out) return 2;
@@ -837,7 +1056,11 @@ int main(int argc, char** argv) {
   if (name == "sorting") return testSorting();
   if (name == "rock") return testRock();
   if (name == "timespace") return testTimeSpace();
-  if (name == "threads") return testThreads();
+  if (name == "carried") return testCarried();
+  if (name == "guess") return testGuess();
+  if (name == "threads") {
+    return testThreads(part.empty() ? 18 : std::atoi(part.c_str()));
+  }
   if (name == "bound") return testBound();
   if (name == "dump") return dump(part);
   std::printf("unknown case %s\n", name.c_str());

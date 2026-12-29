@@ -146,6 +146,20 @@ public:
              double concentration, double dt, double* erosion,
              double* fall) const;
 
+  /// The same for a row of cells, each with its bed and its current. The
+  /// arrays with one value per type hold all cells of the first type, then
+  /// all of the second, and so on. `work` has room for kRowWork values per
+  /// cell.
+  struct Row {
+    int cells;
+    const double* thickness;
+    const double* speed;
+    const double* concentration;
+  };
+  static const int kRowWork = 8;
+  void rates(const Row& row, const double* share, double dt, double* erosion,
+             double* fall, double* work) const;
+
 private:
   struct Type {
     double settling;
@@ -154,9 +168,11 @@ private:
     double carried;        // settling^1.46, see floorRatio
     double lowest;         // lower limit of the shear velocity
     double solid;          // grains per volume with pores
+    double still;          // floorRatio at `lowest` and below
     bool mud;
   };
   Setup setup_;
+  double root_;            // of the drag coefficient
   std::vector<Type> types_;
 };
 

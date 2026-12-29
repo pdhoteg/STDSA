@@ -290,7 +290,7 @@ int coastCurrent() {
 int tables() {
   Checks check;
   Random random(7);
-  double worstU = 0.0, worstH = 0.0;
+  double worstU = 0.0, worstH = 0.0, worstC = 0.0, worstF = 0.0;
   for (int c = 0; c < 50; ++c) {
     const double T = random.range(2.0, 20.0);
     const double hs = random.range(0.1, 6.0);
@@ -306,13 +306,25 @@ int tables() {
       const double u = table.orbital(hrms, h);
       if (ub > 0.0) worstU = std::max(worstU, std::fabs(u - ub) / ub);
       worstH = std::max(worstH, std::fabs(table.largestHeight(h) - hm) / hm);
+      worstC = std::max(worstC,
+                        std::fabs(table.at(h).per_cg * refCg(T, h) - 1.0));
     }
   }
+  // Swart's friction factor, for A / k_s from its limit up to 1e14
+  for (int j = 0; j < 100000; ++j) {
+    const double r = 1.571 * std::pow(1.0e14, random.uniform());
+    const double direct = std::exp(5.213 * std::pow(r, -0.194) - 5.977);
+    const double fw = swartFriction(r, 2.0 * kPi, 1.0);  // A = r, k_s = 1 m
+    worstF = std::max(worstF, std::fabs(fw - direct) / direct);
+  }
   std::printf("tables of 50 conditions at 100000 depths from 0.001 to 5000 m: "
-              "largest relative error of u_b %.2e, of H_m %.2e (1e-4)\n",
-              worstU, worstH);
-  check(worstU <= 1e-4, "u_b within 1e-4 of the direct solution");
-  check(worstH <= 1e-4, "H_m within 1e-4 of the direct solution");
+              "largest relative error of u_b %.2e, of H_m %.2e, of c_g %.2e; "
+              "of f_w at 100000 sizes %.2e (1e-12)\n",
+              worstU, worstH, worstC, worstF);
+  check(worstU <= 1e-12, "u_b within 1e-12 of the direct solution");
+  check(worstH <= 1e-12, "H_m within 1e-12 of the direct solution");
+  check(worstC <= 1e-12, "c_g within 1e-12 of the direct solution");
+  check(worstF <= 1e-12, "f_w within 1e-12 of the direct law");
   return check.result();
 }
 
@@ -600,6 +612,66 @@ int routingSources() {
   return check.result();
 }
 
+// Faces that open with the depth ------------------------------------------
+
+/// A node filled to the sea lets nothing pass, a node just below it must let
+/// next to nothing pass. For every node less than 1 m deep of random beds
+/// after one sub-step: the node at two depths, the first so small that the
+/// routing takes it for full, the second just large enough to be wet. The
+/// fields and the current see water in both cases, so what differs in the
+/// next sub-step comes from the opening alone.
+int routingOpening() {
+  Checks check;
+  // Either side of 1e-9 m, below which a node counts as full
+  const double full = 1.0e-10, film = 1.1e-9;
+  // The capacity of a node is up to some 1e4 m in these sub-steps. Open by
+  // film / 0.1 m = 1.1e-8 it moves up to about 1e-4 m
+  const double limit = 1.0e-4;
+  double worst = 0.0;
+  long nodes = 0;
+  for (int bed = 0; bed < 4; ++bed) {
+    Random22 start;
+    if (!start.make(700 + bed, 1, check)) return 1;
+    Coast c;
+    RoutingSettings rs = c.settings();
+    rs.waves.cellside = start.dx;
+    std::string error;
+    RoutingReport r;
+    {
+      Random22 probe = start;
+      if (!check(routeByWaves(probe.top, probe.strata, 0.0, 1.0e-2,
+                              probe.conditions, rs, r, error), error))
+        return 1;
+    }
+    const double step = r.lengths[0];
+    rs.lengths = {step};
+    if (!check(routeByWaves(start.top, start.strata, 0.0, step,
+                            start.conditions, rs, r, error), error))
+      return 1;
+    for (arma::uword i = 0; i < start.top.n_elem; ++i) {
+      if (start.top[i] > 0.0 || start.top[i] < -1.0) continue;
+      ++nodes;
+      Random22 a = start, b = start;
+      a.top[i] = -full;
+      b.top[i] = -film;
+      if (!check(routeByWaves(a.top, a.strata, 0.0, step, a.conditions, rs,
+                              r, error), error) ||
+          !check(routeByWaves(b.top, b.strata, 0.0, step, b.conditions, rs,
+                              r, error), error))
+        return 1;
+      for (arma::uword j = 0; j < start.top.n_elem; ++j) {
+        if (j != i) worst = std::max(worst, std::fabs(a.top[j] - b.top[j]));
+      }
+    }
+  }
+  std::printf("routing, opening of the faces: %ld nodes near the sea, full "
+              "against a film of 1.1e-9 m: largest difference of another "
+              "node %.2e m (%.0e)\n", nodes, worst, limit);
+  check(nodes > 0, "there are nodes near the sea");
+  check(worst <= limit, "a film of water carries next to nothing");
+  return check.result();
+}
+
 // Routing, convergence --------------------------------------------------------
 
 int routingConvergence() {
@@ -701,6 +773,7 @@ int main(int argc, char** argv) {
   if (name == "routing_uniform") return routingUniform();
   if (name == "routing_volume") return routingVolume();
   if (name == "routing_sources") return routingSources();
+  if (name == "routing_opening") return routingOpening();
   if (name == "routing_convergence") return routingConvergence();
   std::printf("unknown case '%s'\n", name.c_str());
   return 2;

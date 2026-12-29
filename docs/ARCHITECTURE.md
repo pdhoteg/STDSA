@@ -81,6 +81,8 @@ src/
   processes/
     wave_input.h            wave conditions and groups; wave_physics.h the
                             constants
+    piecewise.h             piecewise polynomials in place of slow functions
+                            (error below 1e-12)
     wave_settings.h/.cxx    checks of [[wave]] and [wave_currents]
     wave_field.h/.cxx       wave height, power lost and orbital velocity
                             (shoaling, refraction, breaking, friction)
@@ -171,6 +173,8 @@ src/
     number_text.h           a number in a message
     five_point.h/.cxx       solver of symmetric five-point systems (longshore
                             current, tides)
+    row_loop.h              mark of loops that may work on several values at
+                            once
     bed_exchange.h/.cxx     exchange of grains between a flow and the active
                             layer of one node (implicit, Newton's method)
     strata.h/.cxx           Strata: the layers, the active layer and the rock
@@ -509,7 +513,7 @@ belong to the run's `Strata`; their transportabilities are
   `FACIES` curve. Nothing in the run reads the classes: the result is
   the run without `[[facies]]` plus these maps.
 
-  Checkpoints (`checkpoint.h`, version 6): after each step that `[checkpoint]`
+  Checkpoints (`checkpoint.h`, version 8): after each step that `[checkpoint]`
   names, `writeCheckpointFile` records the length and FNV-1a hash of the
   result file so far and `saveState` writes the state with a
   `StateWriter`: the columns (`Strata::visit`, read back with

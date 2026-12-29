@@ -46,7 +46,10 @@ using DiffusivityAt =
 
 struct DiffusionSettings {
   double cellside = 0;            // m
-  double height_tolerance = 0.01; // m, ε of section 5.3
+  double height_tolerance = 0.01; // m, largest height error of an increment
+  /// Length of the first attempt, ka; 0: the whole span. A guess is enough:
+  /// the error test shortens it and it doubles where the error allows.
+  double first_increment = 0;
 };
 
 /// What one call of `diffuse` did. `diffuse` sets it anew.
@@ -55,6 +58,9 @@ struct DiffusionReport {
   int rejected = 0;          // attempts done again
   double largest_beta = 0;
   double largest_error = 0;  // largest accepted e, m
+  /// Length that the next call may begin with (`first_increment`), ka. The
+  /// end of the span does not shorten it. 0 if the call failed.
+  double next_increment = 0;
 };
 
 /// Moves the deposits by diffusion from time `begin` to `end` (ka).

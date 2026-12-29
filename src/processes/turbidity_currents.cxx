@@ -21,6 +21,8 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "processes/turbidity_currents.h"
+#include "core/detmath.h"
+#include "core/row_loop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -313,6 +315,12 @@ double sourceConcentration(const TurbiditySource& source,
 
 // Exchange with the strata ---------------------------------------------------
 
+/// Arrays for the work on one row, as long as the longest row so far
+struct TurbidityExchange::Work {
+  std::vector<double> values;
+  std::vector<int> columns;
+};
+
 TurbidityExchange::TurbidityExchange(TurbidityFlow& flow, Strata& strata,
                                      const TurbiditySettings& settings,
                                      double sea_level, const Grid* lowest)
@@ -332,109 +340,233 @@ double TurbidityExchange::sum(const std::vector<double>& values,
   return total;
 }
 
+/// Adds to the net gain or the net loss of the bed
+void TurbidityExchange::countGain(int iy, int type, double gain) {
+  (gain > 0.0 ? laid_ : taken_)[
+    iy * static_cast<std::size_t>(flow_.types()) + type] += std::fabs(gain);
+}
+
 void TurbidityExchange::run(double dt, double times) {
 #ifdef _OPENMP
-#pragma omp parallel for schedule(dynamic, 4) \
-  if (flow_.activeCells() > kCellsForThreads)
+#pragma omp parallel if (flow_.activeCells() > kCellsForThreads)
 #endif
-  for (int iy = 0; iy < flow_.ny(); ++iy) rowExchange(iy, dt, times, false);
+  {
+    Work work;  // each thread has its own
+#ifdef _OPENMP
+#pragma omp for schedule(dynamic, 4)
+#endif
+    for (int iy = 0; iy < flow_.ny(); ++iy) rowExchange(iy, dt, times, work);
+  }
 }
 
 void TurbidityExchange::settleAll(double times) {
-  for (int iy = 0; iy < flow_.ny(); ++iy) rowExchange(iy, 0.0, times, true);
-}
-
-/// One row of cells; if `ends`, the current is over and all of it settles
-void TurbidityExchange::rowExchange(int iy, double dt, double times,
-                                    bool ends) {
-  const Node cells = flow_.span(iy);
-  if (cells.x > cells.y) return;
-  const int n = flow_.types();
-  std::vector<double> work(static_cast<std::size_t>(n) * 7);
-  double* share = &work[0];
-  double* erosion = share + n;
-  double* fall = erosion + n;
-  double* load = fall + n;
-  double* stays = load + n;
-  double* arrives = stays + n;
-  double* rockErosion = arrives + n;
-  for (int ix = cells.x; ix <= cells.y; ++ix) {
-    if (flow_.wall(ix, iy)) continue;
-    double grains = 0.0;
-    for (int k = 0; k < n; ++k) grains += flow_.grains(ix, iy, k);
-    const double h = flow_.thickness(ix, iy);
-    const bool wet = h >= TurbidityFlow::kDry;
-    if (!wet && !(grains > 0.0)) continue;
-    const long node = static_cast<long>(iy) * flow_.nx() + ix;
-    // All grains of a dry cell settle
-    const bool all = ends || !wet;
-    const double speed = flow_.speed(ix, iy);
-    double cover = 0.0;
-    if (!all) {
-      // Deposits and the bare rock beside them are judged apart, each by its
-      // own grains: a little sand does not loosen firm rock. Grains that
-      // come to rest on wholly bare rock go by the rates of the rock.
-      cover = strata_.coverFractions(node, share);
-      laws_.rates(cover > 0.0 ? share : strata_.rock(node), h, speed,
-                  grains / h, dt, erosion, fall);
-    }
-    double moving = 0.0;
-    double fastest = 0.0;
-    for (int k = 0; k < n; ++k) {
-      const double here = flow_.grains(ix, iy, k);
-      const double loss = all ? 0.0 : dt * fall[k] / h;
-      const double settles = all ? here : here * (loss / (1.0 + loss));
-      const double swell = times / (1.0 - porosity_[k]);
-      stays[k] = here - settles;
-      load[k] = arrives[k] = settles * swell;
-      // The rate is for a bed of this type alone; `exchange` multiplies
-      // it by the share. The mobility holds the pores of the type.
-      erosion[k] = all ? 0.0 : erosion[k] / (1.0 - porosity_[k]);
-      moving += arrives[k] + erosion[k];
-      fastest = std::max(fastest, erosion[k]);
-    }
-    const double floor = flow_.floor(ix, iy);
-    const double capacity = dt * times;
-    // The rock wears like a deposit and sheds its grains. Where its own
-    // surface is at the limit it is kept, or it would wear under a thin new
-    // deposit while the floor stays above the limit.
-    const bool rock =
-      !all && (!lowest_ || floor - strata_.deposits(node) >
-                             (*lowest_)(ix, iy) + kHeightRounding);
-    double rockSpeed = kRockByMobility;
-    // What leaves is at most capacity * fastest. A column that is thicker
-    // than the active layer by that much hides its rock.
-    if (rock && cover > 0.0 &&
-        !strata_.holds(node, strata_.activeDepth() + capacity * fastest)) {
-      const double* fractions = strata_.rock(node);
-      laws_.rates(fractions, h, speed, grains / h, dt, rockErosion, nullptr);
-      for (int k = 0; k < n; ++k) rockErosion[k] /= 1.0 - porosity_[k];
-      rockSpeed = rockMobility(n, fractions, rockErosion);
-      moving += rockSpeed;
-    }
-    if (!(moving > 0.0)) continue;
-    BedChange change;
-    if (all) {
-      change = {strata_.settle(node, load), 0.0};
-      std::fill(load, load + n, 0.0);
-    } else {
-      // The floor cannot be built above the sea or cut below its limit
-      const Strata::Limits limits{
-        std::max(0.0, sea_ - floor),
-        lowest_ ? std::max(0.0, floor - (*lowest_)(ix, iy))
-                : std::numeric_limits<double>::infinity(),
-        rock, rockSpeed};
-      change = strata_.exchange(node, load, capacity, erosion, limits);
-    }
-    flow_.raiseFloor(ix, iy, change.dz);
-    for (int k = 0; k < n; ++k) {
-      const double back = load[k] * (1.0 - porosity_[k]) / times;
-      flow_.grains(ix, iy, k) = stays[k] + back;
-      const double gain = arrives[k] - load[k];
-      (gain > 0.0 ? laid_ : taken_)[iy * static_cast<std::size_t>(n) + k] +=
-        std::fabs(gain);
+  std::vector<double> load(flow_.types());
+  for (int iy = 0; iy < flow_.ny(); ++iy) {
+    const Node cells = flow_.span(iy);
+    for (int ix = cells.x; ix <= cells.y; ++ix) {
+      settleCell(ix, iy, times, load.data());
     }
   }
+}
+
+/// All grains of a cell come to rest. `load` has room for one value of each
+/// type.
+void TurbidityExchange::settleCell(int ix, int iy, double times,
+                                   double* load) {
+  if (flow_.wall(ix, iy)) return;
+  const int n = flow_.types();
+  double moving = 0.0;
+  for (int k = 0; k < n; ++k) {
+    load[k] = flow_.grains(ix, iy, k) * (times / (1.0 - porosity_[k]));
+    moving += load[k];
+  }
+  if (!(moving > 0.0)) return;
+  const long node = static_cast<long>(iy) * flow_.nx() + ix;
+  flow_.raiseFloor(ix, iy, strata_.settle(node, load));
+  for (int k = 0; k < n; ++k) {
+    flow_.grains(ix, iy, k) = 0.0;
+    countGain(iy, k, load[k]);
+  }
+}
+
+/// The exchange of one row of cells. The rates come from slow functions of
+/// numbers that depend on each other, so they are computed for the whole row,
+/// one step after the other. Then the bed of each cell takes and gives its
+/// grains. Arrays with one value per type hold all cells of the first type,
+/// then all of the second, and so on.
+void TurbidityExchange::rowExchange(int iy, double dt, double times,
+                                    Work& work) {
+  const Node span = flow_.span(iy);
+  if (span.x > span.y) return;
+  const int n = flow_.types();
+  const long most = span.y - span.x + 1;
+  // One array per line below, first those with a value per type
+  const std::size_t room = most * (5 * n + 7 + MixtureLaws::kRowWork) + 3 * n;
+  if (work.values.size() < room) work.values.resize(room);
+  if (work.columns.size() < static_cast<std::size_t>(2 * most)) {
+    work.columns.resize(2 * most);
+  }
+  int* column = work.columns.data();  // of each cell with a current
+  int* bare = column + most;          // cells in which rock can wear
+  double* next = work.values.data();
+  const auto take = [&next](long values) {
+    double* array = next;
+    next += values;
+    return array;
+  };
+  double* share = take(most * n);     // of the bed
+  double* erosion = take(most * n);   // rates, first of grains, then with
+                                      // pores
+  double* fall = take(most * n);
+  double* stays = take(most * n);     // grains that stay in the current
+  double* arrives = take(most * n);   // at the bed, with pores
+  double* height = take(most);
+  double* speed = take(most);
+  double* dense = take(most);         // concentration
+  double* cover = take(most);
+  double* fastest = take(most);
+  double* moving = take(most);        // above 0 if anything can move
+  double* rockSpeed = take(most);
+  double* laws = take(most * MixtureLaws::kRowWork);
+  double* load = take(n);             // of one cell
+  double* mobility = take(n);
+  double* fractions = take(n);
+
+  const long start = static_cast<long>(iy) * flow_.nx();
+  int cells = 0;
+  for (int ix = span.x; ix <= span.y; ++ix) {
+    if (flow_.thickness(ix, iy) >= TurbidityFlow::kDry) {
+      if (!flow_.wall(ix, iy)) column[cells++] = ix;
+    } else {
+      settleCell(ix, iy, times, load);
+    }
+  }
+
+  // The current and the bed under it
+  for (int i = 0; i < cells; ++i) {
+    const int ix = column[i];
+    double grains = 0.0;
+    for (int k = 0; k < n; ++k) grains += flow_.grains(ix, iy, k);
+    height[i] = flow_.thickness(ix, iy);
+    speed[i] = flow_.speed(ix, iy);
+    dense[i] = grains / height[i];
+    // Deposits and the bare rock beside them are judged apart, each by its
+    // own grains: a little sand does not loosen firm rock. Grains that come
+    // to rest on wholly bare rock go by the rates of the rock.
+    const long node = start + ix;
+    cover[i] = strata_.coverFractions(node, fractions);
+    const double* bed = cover[i] > 0.0 ? fractions : strata_.rock(node);
+    for (int k = 0; k < n; ++k) {
+      share[i + static_cast<long>(k) * cells] = bed[k];
+    }
+  }
+  laws_.rates({cells, height, speed, dense}, share, dt, erosion, fall, laws);
+
+  std::fill(fastest, fastest + cells, 0.0);
+  std::fill(moving, moving + cells, 0.0);
+  for (int k = 0; k < n; ++k) {
+    const long first = static_cast<long>(k) * cells;
+    const double solid = 1.0 - porosity_[k];
+    const double swell = times / solid;
+    double* rate = erosion + first;
+    double* arrive = arrives + first;
+    double* stay = stays + first;
+    const double* settling = fall + first;
+    // Part of the grains that settles: the exact solution of
+    // ds/dt = -(fall speed / thickness) s over the increment
+    for (int i = 0; i < cells; ++i) {
+      arrive[i] = -dm::expm1(-dt * settling[i] / height[i]);
+      stay[i] = flow_.grains(column[i], iy, k);
+    }
+    ROW_LOOP
+    for (int i = 0; i < cells; ++i) {
+      const double settles = stay[i] * arrive[i];
+      stay[i] -= settles;
+      arrive[i] = settles * swell;
+      // The rate is for a bed of this type alone; `exchange` multiplies
+      // it by the share. The mobility holds the pores of the type.
+      rate[i] /= solid;
+      moving[i] += arrive[i] + rate[i];
+      fastest[i] = fastest[i] < rate[i] ? rate[i] : fastest[i];
+    }
+  }
+
+  // The cells in which rock can wear beside the deposits, with its rates.
+  // From here on the arrays of the row hold only these cells, one after the
+  // other. None moves to a higher place, so no value is lost that is needed.
+  const double capacity = dt * times;
+  int rocks = 0;
+  for (int i = 0; i < cells; ++i) {
+    const long node = start + column[i];
+    rockSpeed[i] = kRockByMobility;
+    // What leaves is at most capacity * fastest. A column that is thicker
+    // than the active layer by that much hides its rock.
+    if (cover[i] > 0.0 && rockWears(column[i], iy) &&
+        !strata_.holds(node,
+                       strata_.activeDepth() + capacity * fastest[i])) {
+      height[rocks] = height[i];
+      speed[rocks] = speed[i];
+      dense[rocks] = dense[i];
+      bare[rocks++] = i;
+    }
+  }
+  if (rocks > 0) {
+    for (int i = 0; i < rocks; ++i) {
+      const double* rock = strata_.rock(start + column[bare[i]]);
+      for (int k = 0; k < n; ++k) {
+        share[i + static_cast<long>(k) * rocks] = rock[k];
+      }
+    }
+    double* rockErosion = fall;
+    laws_.rates({rocks, height, speed, dense}, share, dt, rockErosion,
+                nullptr, laws);
+    for (int i = 0; i < rocks; ++i) {
+      for (int k = 0; k < n; ++k) {
+        mobility[k] = rockErosion[i + static_cast<long>(k) * rocks] /
+                      (1.0 - porosity_[k]);
+      }
+      const int cell = bare[i];
+      rockSpeed[cell] = rockMobility(
+        n, strata_.rock(start + column[cell]), mobility);
+      moving[cell] += rockSpeed[cell];
+    }
+  }
+
+  for (int i = 0; i < cells; ++i) {
+    if (!(moving[i] > 0.0)) continue;
+    const int ix = column[i];
+    const double floor = flow_.floor(ix, iy);
+    for (int k = 0; k < n; ++k) {
+      const long at = i + static_cast<long>(k) * cells;
+      load[k] = arrives[at];
+      mobility[k] = erosion[at];
+    }
+    // The floor cannot be built above the sea or cut below its limit
+    const Strata::Limits limits{
+      std::max(0.0, sea_ - floor),
+      lowest_ ? std::max(0.0, floor - (*lowest_)(ix, iy))
+              : std::numeric_limits<double>::infinity(),
+      rockWears(ix, iy), rockSpeed[i]};
+    const BedChange change =
+      strata_.exchange(start + ix, load, capacity, mobility, limits);
+    flow_.raiseFloor(ix, iy, change.dz);
+    for (int k = 0; k < n; ++k) {
+      const long at = i + static_cast<long>(k) * cells;
+      const double back = load[k] * (1.0 - porosity_[k]) / times;
+      flow_.grains(ix, iy, k) = stays[at] + back;
+      countGain(iy, k, arrives[at] - load[k]);
+    }
+  }
+}
+
+/// The rock wears like a deposit and sheds its grains. Where its own surface
+/// is at the limit it is kept, or it would wear under a thin new deposit
+/// while the floor stays above the limit.
+bool TurbidityExchange::rockWears(int ix, int iy) const {
+  if (!lowest_) return true;
+  const long node = static_cast<long>(iy) * flow_.nx() + ix;
+  return flow_.floor(ix, iy) - strata_.deposits(node) >
+         (*lowest_)(ix, iy) + kHeightRounding;
 }
 
 // Events ---------------------------------------------------------------------

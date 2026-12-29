@@ -35,7 +35,7 @@ Description
       volume         each type closes within 1e-12 of the volume moved
       threads        the same bytes on 1, 4 and 18 threads; the hash is
                      printed to compare compilers
-      speed          one step of 2 ka on the bed of example 05 (section 05
+      speed          one step of 2 ka on the bed of example 05 (its section
                      repeated over 100 rows: 160 x 100) within 2 s
 
     Beds are the sections of tests/data/sections: one height per line (m,

@@ -56,6 +56,7 @@ public:
 
 private:
   void setTable(int points);
+  double coefficient(int points, int k) const;
 
   double beta_ = -1.0;          // no fit yet
   int terms_ = 0;
@@ -63,7 +64,8 @@ private:
   int tablePoints_ = 0;         // points of `cosines_`
   std::vector<double> coefficients_;
   std::vector<double> values_;  // phi1 at the points
-  std::vector<double> cosines_; // cos(pi k / (2 N)), k = 0 .. 4N - 1
+  std::vector<double> cosines_; // cos(pi k / (2 M)), k = 0 .. 4M - 1,
+                                // M = tablePoints_
 };
 
 } // namespace stdsa

@@ -21,9 +21,10 @@ Description
 
     The current is one layer with a thickness, a mean velocity and a volume
     of grains of each type, all per cell. One increment moves it over the
-    floor, adds what the sources give, mixes clear water in, and slows it by
-    drag. The exchange of grains with the floor is left to the caller, who
-    may change the grains and the floor of any cell between increments.
+    floor. Half before and half after that, it adds what the sources give,
+    mixes clear water in, and slows the current by drag. The exchange of
+    grains with the floor is left to the caller, who may change the grains
+    and the floor of any cell between increments.
 
     The scheme is an explicit finite-volume scheme of second order in space
     and time. Cells are the nodes of the grid. Only rows and columns that
@@ -142,7 +143,7 @@ private:
   void trim(State& state, int row) const;
   void clearOutside(State& state, int row, int first, int last) const;
   double findVelocities(State& state);
-  void velocitiesOfRow(const State& state, int row, double* total,
+  void velocitiesOfRow(const State& state, int row, Work& work,
                        double& fastest, double& densest, bool& broken);
   void fillRing(State& state);
   void copyToRing(State& state, int to, int from, int beyond);
@@ -154,8 +155,13 @@ private:
   void facesAlongY(int row, int first, int last, Work& work) const;
   void moveRow(const State& from, const State* base, State& to, int row,
                int first, int last, double ratio, Work& work);
-  void finishRow(State& state, int row, double dt,
-                 const std::vector<FlowSource>& sources);
+  void feedRow(State& state, int row, double dt,
+               const std::vector<FlowSource>& sources) const;
+  void mixRow(State& state, int row, double dt);
+  void slowRow(State& state, int row, double dt) const;
+  void recordRow(const State& state, int row);
+  void beginIncrement(double dt, const std::vector<FlowSource>& sources);
+  void endIncrement(double dt, const std::vector<FlowSource>& sources);
 
   int nx_, ny_, types_, origins_;
   int stride_;        // cells in a row, ring included
@@ -168,7 +174,8 @@ private:
   double densest_ = 0.0;
   std::vector<double> floor_;
   std::vector<unsigned char> wall_, rowHasWall_;
-  State now_, middle_, next_;
+  State now_;
+  State start_, middle_, next_;  // within an increment
   std::vector<double> u_, v_, c_;        // velocity and concentrations
   std::vector<double> leftRow_, leftNow_; // grains over the edges, per row
   std::vector<int> goalFirst_, goalLast_; // cells that a stage computes

@@ -92,6 +92,8 @@ Description
     the whole increment by a straight line in time through the rates of the
     last two halves, the first half at the mean of the rate at its start and
     that of the whole increment, the second half at that of the whole one.
+    After a rejected attempt its two solves from the same start give the
+    rates of the next, shorter one.
 
     Sources. When a class has several sources, the share of each in the
     active layer is found from the same balance with the converged faces. A
@@ -154,6 +156,14 @@ const int kMaxNewton = 30;
 // speed: Newton ends on the balances themselves. Measured on the beds 20, 22
 // and 57: 1e-4 to 1e-2 cost the same within 10 %
 const double kLinearTolerance = 1.0e-3;
+
+// It also ends, at the latest, at this part of an open balance relative to
+// the worst balance of the patch: what is left is then closed. Never
+// earlier than at a tenth of the right-hand side, since a step that solves
+// less hardly closes anything. Measured on the beds 20 and 49: 0.1 and 0.3
+// cost the same, a quarter to a third fewer iterations than without
+const double kLinearPart = 0.1;
+const double kLoosest = 0.1;
 
 // BiCGSTAB of the shares of the sources ends at this residual relative to
 // its right-hand side: the split is linear and is given to the layers as
@@ -275,66 +285,52 @@ enum Kind : char { kLand = 0, kWet = 1 };
 enum Outcome { kSolved = 0, kPivot, kNewton, kLinear };
 
 /// Inverse of a dense b × b matrix by Gauss-Jordan with partial pivoting;
-/// false if singular
-bool invert(int b, const double* m, double* inv, double* work) {
+/// false if singular. Blocks are stored by columns, as all blocks here: the
+/// element of row r and column c is m[c * b + r]
+inline bool invert(int b, const double* m, double* inv, double* work) {
   std::copy(m, m + b * b, work);
-  for (int r = 0; r < b; ++r)
-    for (int c = 0; c < b; ++c) inv[r * b + c] = r == c ? 1.0 : 0.0;
+  for (int c = 0; c < b; ++c)
+    for (int r = 0; r < b; ++r) inv[c * b + r] = r == c ? 1.0 : 0.0;
   for (int c = 0; c < b; ++c) {
     int p = c;
     for (int r = c + 1; r < b; ++r)
-      if (std::fabs(work[r * b + c]) > std::fabs(work[p * b + c])) p = r;
-    if (!(std::fabs(work[p * b + c]) > 0.0)) return false;
+      if (std::fabs(work[c * b + r]) > std::fabs(work[c * b + p])) p = r;
+    if (!(std::fabs(work[c * b + p]) > 0.0)) return false;
     if (p != c) {
       for (int k = 0; k < b; ++k) {
-        std::swap(work[c * b + k], work[p * b + k]);
-        std::swap(inv[c * b + k], inv[p * b + k]);
+        std::swap(work[k * b + c], work[k * b + p]);
+        std::swap(inv[k * b + c], inv[k * b + p]);
       }
     }
     const double d = work[c * b + c];
     for (int k = 0; k < b; ++k) {
-      work[c * b + k] /= d;
-      inv[c * b + k] /= d;
+      work[k * b + c] /= d;
+      inv[k * b + c] /= d;
     }
     for (int r = 0; r < b; ++r) {
       if (r == c) continue;
-      const double f = work[r * b + c];
+      const double f = work[c * b + r];
       if (f == 0.0) continue;
       for (int k = 0; k < b; ++k) {
-        work[r * b + k] -= f * work[c * b + k];
-        inv[r * b + k] -= f * inv[c * b + k];
+        work[k * b + r] -= f * work[k * b + c];
+        inv[k * b + r] -= f * inv[k * b + c];
       }
     }
   }
   return true;
 }
 
-/// y = M x for a b × b block
-inline void blockApply(int b, const double* m, const double* x, double* y) {
-  for (int r = 0; r < b; ++r) {
-    double s = 0.0;
-    for (int c = 0; c < b; ++c) s += m[r * b + c] * x[c];
-    y[r] = s;
-  }
-}
-
 /// y += M x for a b × b block
 inline void blockAdd(int b, const double* m, const double* x, double* y) {
-  for (int r = 0; r < b; ++r) {
-    double s = 0.0;
-    for (int c = 0; c < b; ++c) s += m[r * b + c] * x[c];
-    y[r] += s;
-  }
+  for (int c = 0; c < b; ++c)
+    for (int r = 0; r < b; ++r) y[r] += m[c * b + r] * x[c];
 }
 
 /// y -= M x for a b × b block
 inline void blockSubtract(int b, const double* m, const double* x,
                           double* y) {
-  for (int r = 0; r < b; ++r) {
-    double s = 0.0;
-    for (int c = 0; c < b; ++c) s += m[r * b + c] * x[c];
-    y[r] -= s;
-  }
+  for (int c = 0; c < b; ++c)
+    for (int r = 0; r < b; ++r) y[r] -= m[c * b + r] * x[c];
 }
 
 /// A linear system of b x b blocks on a patch: some nodes of the grid, each
@@ -371,7 +367,8 @@ public:
 
   long count() const { return m_; }
 
-  /// Blocks of the row of node l: its own, then west, east, south, north
+  /// Blocks of the row of node l, by columns: its own, then west, east,
+  /// south, north
   double* row(long l) { return &blocks_[5 * l * b_ * b_]; }
   double* rhs(long l) { return &rhs_[l * b_]; }
 
@@ -443,19 +440,16 @@ private:
         for (int side = 0; side < 5; ++side) {
           double* m = a + side * bb;
           std::copy(m, m + bb, t);
-          for (int r = 0; r < b; ++r)
-            for (int c = 0; c < b; ++c) {
-              double sum = 0.0;
-              for (int q = 0; q < b; ++q)
-                sum += inverse[r * b + q] * t[q * b + c];
-              m[r * b + c] = sum;
-            }
+          for (int q = 0; q < bb; ++q) m[q] = 0.0;
+          for (int c = 0; c < b; ++c)
+            blockAdd(b, inverse, t + c * b, m + c * b);
         }
         // The own block is used as D'^-1 D - 2 only (see apply)
         for (int r = 0; r < b; ++r) a[r * b + r] -= 2.0;
         double* h = &rhs_[l * b];
         std::copy(h, h + b, t);
-        blockApply(b, inverse, t, h);
+        for (int c = 0; c < b; ++c) h[c] = 0.0;
+        blockAdd(b, inverse, t, h);
       }
     });
     for (char g : good)
@@ -466,12 +460,7 @@ private:
   /// d -= A C
   static void subtractProduct(int b, const double* a, const double* c,
                               double* d) {
-    for (int r = 0; r < b; ++r)
-      for (int k = 0; k < b; ++k) {
-        double s = 0.0;
-        for (int q = 0; q < b; ++q) s += a[r * b + q] * c[q * b + k];
-        d[r * b + k] -= s;
-      }
+    for (int k = 0; k < b; ++k) blockSubtract(b, a, c + k * b, d + k * b);
   }
 
   /// y = (1 + U)^-1 y, U the east and north blocks within the strips
@@ -525,17 +514,21 @@ private:
     forStrips([&](long first, long last) {
       for (long l = first; l < last; ++l) {
         const double* a = &blocks_[5 * l * bb];
-        double* out = &y[l * b];
-        for (int c = 0; c < b; ++c) out[c] = v[l * b + c];
-        blockAdd(b, a, &back_[l * b], out);
-        const int s = next_[4 * l + 2], n = next_[4 * l + 3];
-        if (s >= 0 && s < first)
-          blockAdd(b, a + 3 * bb, &back_[s * static_cast<long>(b)], out);
+        const int w = next_[4 * l], s = next_[4 * l + 2], n = next_[4 * l + 3];
+        double t[kMostBlock];
+        for (int c = 0; c < b; ++c) t[c] = v[l * b + c];
+        blockAdd(b, a, &back_[l * b], t);
         if (n >= last)
-          blockAdd(b, a + 4 * bb, &back_[n * static_cast<long>(b)], out);
+          blockAdd(b, a + 4 * bb, &back_[n * static_cast<long>(b)], t);
+        // The row of 1 + L; the south block of another strip belongs to R
+        if (w >= 0) blockSubtract(b, a + bb, &y[w * static_cast<long>(b)], t);
+        if (s >= first)
+          blockSubtract(b, a + 3 * bb, &y[s * static_cast<long>(b)], t);
+        else if (s >= 0)
+          blockAdd(b, a + 3 * bb, &back_[s * static_cast<long>(b)], t);
+        for (int c = 0; c < b; ++c) y[l * b + c] = t[c];
       }
     });
-    forward<B>(y);
     for (std::size_t q = 0; q < y.size(); ++q) y[q] += back_[q];
   }
 
@@ -603,6 +596,7 @@ struct Arrays {
   const double* rock = nullptr;
   const double* active = nullptr;
   std::vector<const double*> layers;  // volumes, the lowest first
+  std::vector<const double*> shares;  // of each layer
 
   explicit Arrays(const Strata& strata) {
     int count = 0;
@@ -610,9 +604,35 @@ struct Arrays {
       const double* p = static_cast<const double*>(data);
       if (count == 0) rock = p;
       else if (count == 2) active = p;
-      else if (count > 2 && count % 2 == 1) layers.push_back(p);
+      else if (count > 2) (count % 2 == 1 ? layers : shares).push_back(p);
       ++count;
     });
+  }
+};
+
+/// The layers of each node that can have grains under the active layer while
+/// the shoreface works: those that have some, those that the active layer
+/// reaches into, and the newest, as nothing else is added to or mixed. Found
+/// once, since a bed of many steps has many layers, most of them empty
+struct Columns {
+  std::vector<long> first;  // layers of node i: first[i] to first[i + 1] - 1
+  std::vector<int> layer;   // place in Arrays::layers, the highest first
+
+  explicit Columns(const Strata& strata) {
+    const long n = static_cast<long>(strata.nx()) * strata.ny();
+    const int types = strata.types();
+    const Arrays arrays(strata);
+    const int newest = static_cast<int>(arrays.layers.size()) - 1;
+    for (long i = 0; i < n; ++i) {
+      first.push_back(static_cast<long>(layer.size()));
+      for (int q = newest; q >= 0; --q) {
+        const double* v = arrays.layers[q] + i * types;
+        if (q == newest || arrays.shares[q][i] > 0.0 ||
+            std::any_of(v, v + types, [](double x) { return x > 0.0; }))
+          layer.push_back(q);
+      }
+    }
+    first.push_back(static_cast<long>(layer.size()));
   }
 };
 
@@ -620,7 +640,7 @@ struct Arrays {
 struct Start {
   std::vector<double> z;       // heights
   std::vector<double> active;  // types per node, m (surface fractions × L)
-  std::vector<double> a;       // the same per class
+  std::vector<double> a;       // the same per class that occurs
   std::vector<char> kind;      // kLand or kWet
   std::vector<long> wet;       // the nodes below the sea, ascending
   // The layers under the active layer of node i, from the top down, that
@@ -628,6 +648,9 @@ struct Start {
   // thickness and its fractions per type. Below them lies the rock.
   std::vector<long> first;
   std::vector<double> thickness, fractions;
+  std::vector<int> layer;  // its place in Arrays::layers
+  // K of each class that occurs, 0 on dry ground
+  std::vector<double> diffusivity, all;  // all: room for K of all classes
   const Strata* strata = nullptr;
 
   /// Volume of type t in the top e metres under the active layer; and in
@@ -646,9 +669,11 @@ struct Start {
   }
 };
 
-/// Reads the state of the bed, for the solves that begin at it
-void readStart(const Grid& top, const Strata& strata, double sea,
-               Start& s) {
+/// Reads the state of the bed at `time`, for the solves that begin at it.
+/// `present`: the classes that occur
+void readStart(const Grid& top, const Strata& strata, const Columns& columns,
+               const std::vector<int>& present, double sea, double time,
+               const DiffusivityAt& diffusivity, Start& s) {
   const long n = static_cast<long>(top.n_elem);
   const int types = strata.types();
   const double depth = strata.activeDepth();
@@ -658,10 +683,12 @@ void readStart(const Grid& top, const Strata& strata, double sea,
   s.first.assign(n + 1, 0);
   s.thickness.clear();
   s.fractions.clear();
+  s.layer.clear();
   s.strata = &strata;
   s.kind.assign(n, kWet);
   const int classes = strata.classes(), sources = strata.sources();
-  s.a.assign(n * classes, 0.0);
+  const long b = static_cast<long>(present.size());
+  s.a.assign(n * b, 0.0);
   s.wet.clear();
   for (long i = 0; i < n; ++i) {
     if (!(top[i] < sea - kSeaReach)) s.kind[i] = kLand;
@@ -672,28 +699,37 @@ void readStart(const Grid& top, const Strata& strata, double sea,
     double height = 0.0;
     for (int t = 0; t < types; ++t) height += active[t];
     const double bare = std::max(0.0, depth - height);
-    for (int t = 0; t < types; ++t) {
+    for (int t = 0; t < types; ++t)
       s.active[i * types + t] = active[t] + rock[t] * bare;
-      s.a[i * classes + t / sources] += s.active[i * types + t];
-    }
+    for (long m = 0; m < b; ++m)
+      for (int t = present[m] * sources; t < (present[m] + 1) * sources; ++t)
+        s.a[i * b + m] += s.active[i * types + t];
     // Below: the layers with grains under the active layer, the highest
     // first, as Strata::exchange takes them
     s.first[i] = static_cast<long>(s.thickness.size());
-    for (std::size_t layer = arrays.layers.size(); layer > 0; --layer) {
-      const double* v = arrays.layers[layer - 1] + i * types;
+    for (long q = columns.first[i]; q < columns.first[i + 1]; ++q) {
+      const int layer = columns.layer[q];
+      const double* v = arrays.layers[layer] + i * types;
       double sum = 0.0;
       for (int t = 0; t < types; ++t) sum += v[t];
       if (!(sum > 0.0)) continue;
       s.thickness.push_back(sum);
+      s.layer.push_back(layer);
       for (int t = 0; t < types; ++t) s.fractions.push_back(v[t] / sum);
     }
   }
   s.first[n] = static_cast<long>(s.thickness.size());
+  s.all.resize(n * classes);
+  diffusivity(time, top, s.all.data());
+  s.diffusivity.assign(n * b, 0.0);
+  for (long i : s.wet)
+    for (long m = 0; m < b; ++m)
+      s.diffusivity[i * b + m] = s.all[i * classes + present[m]];
 }
 
 /// Heights, lambdas and class volumes of the active layer of all nodes
 struct State {
-  std::vector<double> z, lambda, a;  // a: classes per node
+  std::vector<double> z, lambda, a;  // a: classes that occur per node
 };
 
 /// What stays the same in one call of the shoreface
@@ -703,10 +739,10 @@ struct Law {
   int classes = 0, sources = 0, types = 0;
   double dx = 0.0, sea = 0.0, depth = 0.0;
   std::vector<int> present;  // the classes that occur in the bed
-  // Per node and class: s_k (at a depth of 1 m) times e_f . n on the face
-  // to the east (first) and to the north (second) neighbour
+  std::vector<int> place;    // of each class in `present`
+  // Per node and class that occurs: s_k (at a depth of 1 m) times e_f . n on
+  // the face to the east (first) and to the north (second) neighbour
   std::vector<double> drive[2];
-  DiffusivityAt diffusivity;
 };
 
 /// Mean direction of two nodes along one axis, or that of the only one
@@ -723,33 +759,29 @@ double faceDirection(const ShoreDirection& d, bool alongX, std::size_t p,
 /// One implicit increment of the classes: Newton on (z, lambda, a_k)
 class Increment {
 public:
-  explicit Increment(const Law& law) : law_(law), k_(law.classes) {
-    b_ = std::max<int>(1, law.present.size());
+  explicit Increment(const Law& law)
+      : law_(law), b_(static_cast<int>(law.present.size())),
+        perCell_(1.0 / law.dx), perDepth_(1.0 / law.depth) {
     const long n = law.n;
     res_.assign(n * b_, 0.0);
-    kz_.assign(n * k_, 0.0);
     for (auto* v : {&bound_, &zy_, &zc_, &ly_, &lc_, &size_, &before_, &part_})
       v->assign(n, 0.0);
-    zgrid_.set_size(law.nx, law.ny);
-    face_.assign(2 * n * k_, 0.0);
+    face_.assign(2 * n * b_, 0.0);
     root_.assign(2 * n, 0.0);
-    phi_.assign(2 * n * k_, 0.0);
+    phi_.assign(2 * n * b_, 0.0);
     place_.assign(n, -1);
     seen_.assign(n, 0);
     found_.assign(n, 0);
   }
 
-  /// Solves from `start` over dt at time `time`, Newton beginning at
+  /// Solves from `start` over dt with the K of `start`, Newton beginning at
   /// `guess`
-  Outcome solve(const Start& start, double time, double dt,
-                const State& guess, double open, ShorefaceReport& report) {
+  Outcome solve(const Start& start, double dt, const State& guess,
+                double open, ShorefaceReport& report) {
     open_ = open;
     start_ = &start;
     tau_ = dt / law_.dx;
     u_ = guess;
-    // K at the start of the increment, 0 on dry ground
-    std::copy(start.z.begin(), start.z.end(), zgrid_.begin());
-    law_.diffusivity(time, zgrid_, kz_.data());
     for (long i = 0; i < law_.n; ++i) {
       if (!land(i)) {
         u_.z[i] = std::min(law_.sea, u_.z[i]);
@@ -759,12 +791,11 @@ public:
       }
       u_.z[i] = start.z[i];
       u_.lambda[i] = 0.0;
-      for (int k = 0; k < k_; ++k) {
-        u_.a[i * k_ + k] = start.a[i * k_ + k];
-        kz_[i * k_ + k] = 0.0;
+      for (int m = 0; m < b_; ++m) {
+        u_.a[i * b_ + m] = start.a[i * b_ + m];
         // Nothing leaves a dry node (K = 0) or reaches it (lambda = 0)
         for (long side : {0L, law_.n})
-          face_[(side + i) * k_ + k] = phi_[(side + i) * k_ + k] = 0.0;
+          face_[(side + i) * b_ + m] = phi_[(side + i) * b_ + m] = 0.0;
       }
     }
     std::fill(part_.begin(), part_.end(), 1.0);
@@ -804,16 +835,17 @@ public:
 
   const State& state() const { return u_; }
   double height(long i) const { return u_.z[i]; }
-  double classVolume(long i, int k) const { return u_.a[i * k_ + k]; }
+  /// Here and below, m is the place of the class among those that occur
+  double classVolume(long i, int m) const { return u_.a[i * b_ + m]; }
 
-  /// Signed flux of class k over the east (0) or north (1) face of node i
+  /// Signed flux of a class over the east (0) or north (1) face of node i
   /// (m over the cell), positive from i to its neighbour; and phi, the
   /// flux for p = 1 of the giver
-  double flux(int side, long i, int k) const {
-    return face_[(side * law_.n + i) * k_ + k];
+  double flux(int side, long i, int m) const {
+    return face_[(side * law_.n + i) * b_ + m];
   }
-  double coefficient(int side, long i, int k) const {
-    return phi_[(side * law_.n + i) * k_ + k];
+  double coefficient(int side, long i, int m) const {
+    return phi_[(side * law_.n + i) * b_ + m];
   }
   bool land(long i) const { return start_->kind[i] == kLand; }
   double depthChange(long i) const { return u_.z[i] - start_->z[i]; }
@@ -915,11 +947,19 @@ private:
       tie(i);
     }
     system_.take(nodes, count, law_.nx, law_.ny, place_, b_);
-    forCount(count, [&](long l) {
-      row(nodes[l], system_.rhs(l), system_.row(l));
-    });
+    switch (b_) {
+      case 1: rows<1>(nodes, count); break;
+      case 2: rows<2>(nodes, count); break;
+      case 3: rows<3>(nodes, count); break;
+      case 4: rows<4>(nodes, count); break;
+      case 5: rows<5>(nodes, count); break;
+      default: rows<0>(nodes, count);
+    }
     for (long l = 0; l < count; ++l) place_[nodes[l]] = -1;
-    const int iterations = system_.solve(delta_, kLinearTolerance);
+    // No further than the balances have to go
+    const double enough = kLinearPart * open_ / worst;
+    const int iterations = system_.solve(
+        delta_, std::min(kLoosest, std::max(kLinearTolerance, enough)));
     if (iterations == -2) return kPivot;
     if (iterations < 0) return kLinear;
     linear += iterations;
@@ -942,23 +982,22 @@ private:
     lambda += part * (ly_[i] * d[0] + lc_[i]);
     lambda = std::min(1.0, std::max(0.0, lambda));
     for (int m = 0; m + 1 < b_; ++m)
-      u_.a[i * k_ + law_.present[m]] += part * d[1 + m];
+      u_.a[i * b_ + m] += part * d[1 + m];
     fillLayer(i);
   }
 
   /// Puts the class volumes of a node within their bounds: none below 0,
   /// and their sum the active layer, which the last class fills up
   void fillLayer(long i) {
-    const std::vector<int>& c = law_.present;
-    double* a = &u_.a[i * k_];
+    double* a = &u_.a[i * b_];
     double sum = 0.0;
     for (int m = 0; m + 1 < b_; ++m) {
-      a[c[m]] = std::max(0.0, a[c[m]]);
-      sum += a[c[m]];
+      a[m] = std::max(0.0, a[m]);
+      sum += a[m];
     }
     if (sum > law_.depth)
-      for (int m = 0; m + 1 < b_; ++m) a[c[m]] *= law_.depth / sum;
-    if (!c.empty()) a[c.back()] = std::max(0.0, law_.depth - sum);
+      for (int m = 0; m + 1 < b_; ++m) a[m] *= law_.depth / sum;
+    a[b_ - 1] = std::max(0.0, law_.depth - sum);
   }
 
   template <class F>
@@ -972,6 +1011,20 @@ private:
   /// Balances of the nodes of a list, the fluxes over their faces, and the
   /// largest error in the equations of each node
   void balance(const std::vector<long>& list) {
+    switch (b_) {
+      case 1: return balances<1>(list);
+      case 2: return balances<2>(list);
+      case 3: return balances<3>(list);
+      case 4: return balances<4>(list);
+      case 5: return balances<5>(list);
+      default: return balances<0>(list);
+    }
+  }
+
+  /// The same for B classes that occur, 0: any number
+  template <int B>
+  void balances(const std::vector<long>& list) {
+    const int b = B > 0 ? B : b_;
     const long count = static_cast<long>(list.size());
     for (long i : list) found_[i] = 1;
     // Each face once: its west or south node does it, or the other one if
@@ -980,66 +1033,71 @@ private:
       const long i = list[l];
       const long nx = law_.nx;
       const int ix = static_cast<int>(i % nx), iy = static_cast<int>(i / nx);
-      if (ix > 0 && !found_[i - 1]) face(0, i - 1, i);
-      if (ix + 1 < nx) face(0, i, i + 1);
-      if (iy > 0 && !found_[i - nx]) face(1, i - nx, i);
-      if (iy + 1 < law_.ny) face(1, i, i + nx);
+      if (ix > 0 && !found_[i - 1]) face<B>(0, i - 1, i);
+      if (ix + 1 < nx) face<B>(0, i, i + 1);
+      if (iy > 0 && !found_[i - nx]) face<B>(1, i - nx, i);
+      if (iy + 1 < law_.ny) face<B>(1, i, i + nx);
     });
     for (long i : list) found_[i] = 0;
     forCount(count, [&](long l) {
       const long i = list[l];
       const long nx = law_.nx;
-      double* r = &res_[i * b_];
-      local<false>(i, r, nullptr, nullptr);
+      double* r = &res_[i * b];
+      local<B, false>(i, r, nullptr, nullptr);
       const int ix = static_cast<int>(i % nx), iy = static_cast<int>(i / nx);
-      if (ix > 0) addFace(0, i - 1, -1.0, r);
-      if (ix + 1 < nx) addFace(0, i, 1.0, r);
-      if (iy > 0) addFace(1, i - nx, -1.0, r);
-      if (iy + 1 < law_.ny) addFace(1, i, 1.0, r);
-      // Fischer-Burmeister: phi(a, b) = a + b - sqrt(a^2 + b^2) is 0 just
-      // where a >= 0, b >= 0 and a b = 0; a = sea - z (m), b = 1 - lambda
-      const double a = law_.sea - u_.z[i], b = 1.0 - u_.lambda[i];
-      const double root = std::sqrt(a * a + b * b);
-      bound_[i] = a + b > 0.0 ? 2.0 * a * b / (a + b + root) : a + b - root;
+      if (ix > 0) addFace<B>(0, i - 1, -1.0, r);
+      if (ix + 1 < nx) addFace<B>(0, i, 1.0, r);
+      if (iy > 0) addFace<B>(1, i - nx, -1.0, r);
+      if (iy + 1 < law_.ny) addFace<B>(1, i, 1.0, r);
+      // Fischer-Burmeister: phi(p, q) = p + q - sqrt(p^2 + q^2) is 0 just
+      // where p >= 0, q >= 0 and p q = 0; p = sea - z (m), q = 1 - lambda
+      const double p = law_.sea - u_.z[i], q = 1.0 - u_.lambda[i];
+      const double root = std::sqrt(p * p + q * q);
+      bound_[i] = p + q > 0.0 ? 2.0 * p * q / (p + q + root) : p + q - root;
       double most =
           kHeightPart * std::max(std::fabs(bound_[i]), std::fabs(r[0]));
-      for (int c = 1; c < b_; ++c) most = std::max(most, std::fabs(r[c]));
+      for (int c = 1; c < b; ++c) most = std::max(most, std::fabs(r[c]));
       size_[i] = most;
     });
   }
 
   /// Fluxes over the face from node i to j, its east (0) or north (1) one
+  template <int B>
   void face(int side, long i, long j) {
+    const int b = B > 0 ? B : b_;
     const std::size_t at = side * law_.n + i;
-    double* flux = &face_[at * k_];
-    double* phi = &phi_[at * k_];
+    double* flux = &face_[at * b];
+    double* phi = &phi_[at * b];
     if (land(i) || land(j)) {
-      for (int k : law_.present) flux[k] = phi[k] = 0.0;
+      for (int m = 0; m < b; ++m) flux[m] = phi[m] = 0.0;
       return;
     }
-    const double* drive = &law_.drive[side][i * k_];
+    const double* drive = &law_.drive[side][i * b];
     const double zi = u_.z[i], zj = u_.z[j];
-    const double fall = (zi - zj) / law_.dx;
+    const double li = u_.lambda[i], lj = u_.lambda[j];
+    const double fall = (zi - zj) * perCell_;
     // s_k by its value at a depth of 1 m
     const double h = law_.sea - 0.5 * (zi + zj);
     const double root = 1.0 / std::sqrt(std::max(h, kDeanShallowest));
     root_[at] = root;
-    for (int k : law_.present) {
-      const double g = fall + drive[k] * root;
-      const long giver = g > 0.0 ? i : j;
-      const double lambda = u_.lambda[g > 0.0 ? j : i];
-      const double c = tau_ * kz_[giver * k_ + k] * g * lambda;
-      phi[k] = std::fabs(c);
-      flux[k] = c * u_.a[giver * k_ + k] / law_.depth;
+    for (int m = 0; m < b; ++m) {
+      const double g = fall + drive[m] * root;
+      const long giver = (g > 0.0 ? i : j) * b + m;
+      const double c =
+          tau_ * start_->diffusivity[giver] * g * (g > 0.0 ? lj : li);
+      phi[m] = std::fabs(c);
+      flux[m] = c * u_.a[giver] * perDepth_;
     }
   }
 
+  template <int B>
   void addFace(int side, long owner, double sign, double* r) const {
-    const double* flux = &face_[(side * law_.n + owner) * k_];
-    for (std::size_t m = 0; m < law_.present.size(); ++m) {
-      const double f = sign * flux[law_.present[m]];
+    const int b = B > 0 ? B : b_;
+    const double* flux = &face_[(side * law_.n + owner) * b];
+    for (int m = 0; m < b; ++m) {
+      const double f = sign * flux[m];
       r[0] += f;
-      if (static_cast<int>(m) + 1 < b_) r[1 + m] += f;
+      if (m + 1 < b) r[1 + m] += f;
     }
   }
 
@@ -1065,62 +1123,74 @@ private:
     }
   }
 
-  /// The row of node i in the system of a Newton step: `blocks` gets its
-  /// five blocks by the unknowns (y, a_k) of the nodes in the patch, `r` the
-  /// right-hand side, minus the balances and the constants of the step
-  void row(long i, double* r, double* blocks) {
-    const int b = b_;
+  /// The rows of a patch in the system of a Newton step
+  template <int B>
+  void rows(const long* nodes, long count) {
+    forCount(count, [&](long l) {
+      row<B>(nodes[l], system_.rhs(l), system_.row(l));
+    });
+  }
+
+  /// The row of node i: `blocks` gets its five blocks by the unknowns
+  /// (y, a_k) of the nodes in the patch, `r` the right-hand side, minus the
+  /// balances and the constants of the step
+  template <int B>
+  void row(long i, double* r, double* blocks) const {
+    const int b = B > 0 ? B : b_;
     const long bb = static_cast<long>(b) * b;
-    const int classes = static_cast<int>(law_.present.size());
     const long nx = law_.nx;
     double c0[kMostBlock] = {};
-    local<true>(i, r, blocks, c0);
+    local<B, true>(i, r, blocks, c0);
     const int ix = static_cast<int>(i % nx), iy = static_cast<int>(i / nx);
     // Faces: west, east, south, north
     const long other[4] = {i - 1, i + 1, i - nx, i + nx};
     const bool exists[4] = {ix > 0, ix + 1 < nx, iy > 0, iy + 1 < law_.ny};
     const double zi = u_.z[i], li = u_.lambda[i];
-    const double perCell = 1.0 / law_.dx, perDepth = 1.0 / law_.depth;
+    const double zyi = zy_[i], zci = zc_[i], lyi = ly_[i], lci = lc_[i];
+    const double perCell = perCell_, perDepth = perDepth_, tau = tau_;
+    const double* volumes = u_.a.data();
+    const double* diffusivity = start_->diffusivity.data();
     for (int f = 0; f < 4; ++f) {
       if (!exists[f]) continue;
       const long j = other[f];
       if (land(j)) continue;
       const long owner = f % 2 == 0 ? j : i;
-      const double* drive = &law_.drive[f / 2][owner * k_];
-      const double sign = f % 2 == 0 ? -1.0 : 1.0;
+      const double* drive = &law_.drive[f / 2][owner * b];
       const double zj = u_.z[j], lj = u_.lambda[j];
       const double fall = (zi - zj) * perCell;
       // s_k goes with root = h^(-1/2), so ds_k/dh = -s_k / (2 h)
       const double root = root_[f / 2 * law_.n + owner];
+      const double signedRoot = f % 2 == 0 ? -root : root;
       const double byDepth = law_.sea - 0.5 * (zi + zj) > kDeanShallowest
                                  ? -0.5 * root * root
                                  : 0.0;
+      // A node outside the patch is held: no constant of its step
       const bool within = place_[j] >= 0;
+      const double zyj = zy_[j], lyj = ly_[j];
+      const double zcj = within ? zc_[j] : 0.0, lcj = within ? lc_[j] : 0.0;
       double* J = blocks + (f + 1) * bb;
-      for (int m = 0; m < classes; ++m) {
-        const int k = law_.present[m];
-        const double s = sign * drive[k] * root;  // s_k e_f . n
+      for (int m = 0; m < b; ++m) {
+        const double s = drive[m] * signedRoot;  // s_k e_f . n
         const double g = fall + s;
         const bool fromI = g > 0.0;
-        const long giver = fromI ? i : j;
+        const long giver = (fromI ? i : j) * b + m;
         const double lam = fromI ? lj : li;
-        const double kg = tau_ * kz_[giver * k_ + k];
-        const double p = u_.a[giver * k_ + k] * perDepth;
-        const double by = kg * p * lam;
+        const double kg = tau * diffusivity[giver];
+        const double kp = kg * volumes[giver] * perDepth;
+        const double by = kp * lam;
         const double byShape = 0.5 * s * byDepth;
         const double byZi = by * (perCell - byShape);
         const double byZj = by * (-perCell - byShape);
-        const double byLambda = kg * g * p;
+        const double byLambda = kp * g;
         const double byContent = kg * g * lam * perDepth;
-        double own = byZi * zy_[i], next = byZj * zy_[j];
-        double shift = byZi * zc_[i];
-        if (within) shift += byZj * zc_[j];
+        double own = byZi * zyi, next = byZj * zyj;
+        double shift = byZi * zci + byZj * zcj;
         if (fromI) {
-          next += byLambda * ly_[j];
-          if (within) shift += byLambda * lc_[j];
+          next += byLambda * lyj;
+          shift += byLambda * lcj;
         } else {
-          own += byLambda * ly_[i];
-          shift += byLambda * lc_[i];
+          own += byLambda * lyi;
+          shift += byLambda * lci;
         }
         double* G = fromI ? blocks : J;
         blocks[0] += own;
@@ -1128,24 +1198,23 @@ private:
         c0[0] += shift;
         if (m + 1 == b) {
           // The class without an unknown: a = L - (the others)
-          for (int q = 1; q < b; ++q) G[q] -= byContent;
+          for (int q = 1; q < b; ++q) G[q * b] -= byContent;
           continue;
         }
-        const int at = (1 + m) * b;
-        blocks[at] += own;
-        J[at] += next;
+        blocks[1 + m] += own;
+        J[1 + m] += next;
         c0[1 + m] += shift;
-        G[1 + m] += byContent;
-        G[at + 1 + m] += byContent;
+        G[(1 + m) * b] += byContent;
+        G[(1 + m) * b + 1 + m] += byContent;
       }
     }
     for (int c = 0; c < b; ++c) r[c] = -(res_[i * b + c] + c0[c]);
   }
 
   /// The terms of node i without its faces
-  template <bool jacobian>
+  template <int B, bool jacobian>
   void local(long i, double* r, double* D, double* c0) const {
-    const int b = b_;
+    const int b = B > 0 ? B : b_;
     const double dz = u_.z[i] - start_->z[i];
     r[0] = dz;
     if (jacobian) {
@@ -1153,26 +1222,26 @@ private:
       c0[0] = zc_[i];
     }
     for (int m = 0; m + 1 < b; ++m) {
-      const int k = law_.present[m];
-      const double a = u_.a[i * k_ + k];
-      double rk = a - start_->a[i * k_ + k];
+      const double a = u_.a[i * b + m];
+      double rk = a - start_->a[i * b + m];
       double byA = 1.0, byZ = 0.0;
       if (dz > 0.0) {
-        rk += a * dz / law_.depth;
-        byA += dz / law_.depth;
-        byZ = a / law_.depth;
+        rk += a * dz * perDepth_;
+        byA += dz * perDepth_;
+        byZ = a * perDepth_;
       } else if (dz < 0.0) {
         // Volume of the class in the top -dz metres under the active layer
-        for (int s = 0; s < law_.sources; ++s) {
+        const int first = law_.present[m] * law_.sources;
+        for (int t = first; t < first + law_.sources; ++t) {
           double at = 0.0;
-          rk -= start_->taken(i, -dz, k * law_.sources + s, law_.types, at);
+          rk -= start_->taken(i, -dz, t, law_.types, at);
           byZ += at;
         }
       }
       r[1 + m] = rk;
       if (!jacobian) continue;
       D[(1 + m) * b + 1 + m] = byA;
-      D[(1 + m) * b] = byZ * zy_[i];
+      D[1 + m] = byZ * zy_[i];
       c0[1 + m] = byZ * zc_[i];
     }
   }
@@ -1180,8 +1249,9 @@ private:
   double open_ = 0.0;
   long margin_ = 0;  // rings of nodes around the open ones
   const Law& law_;
-  int k_;      // classes
-  int b_ = 1;  // unknowns per node: y, and a_k of all present classes but one
+  int b_;  // classes that occur, and unknowns per node: y, and a_k of all of
+           // these classes but the last
+  double perCell_, perDepth_;  // 1 / dx, 1 / L
   const Start* start_ = nullptr;
   double tau_ = 0.0;
   State u_;
@@ -1190,9 +1260,8 @@ private:
   std::vector<double> res_, bound_;           // balances, and phi
   std::vector<double> size_, before_, part_;  // error now, before; step part
   std::vector<double> zy_, zc_, ly_, lc_;     // step of z and lambda by y
-  std::vector<double> kz_, face_, phi_;
+  std::vector<double> face_, phi_;
   std::vector<double> root_;  // (depth of the face)^(-1/2)
-  Grid zgrid_;
   // Nodes to look at, chosen, and in patches; the first of each patch
   std::vector<long> look_, chosen_, patch_;
   std::vector<std::size_t> parts_;
@@ -1218,12 +1287,13 @@ public:
     const int types = law_.types;
     active.assign(law_.n * types, 0.0);
     std::vector<double> diag(law_.n, 0.0), x;
-    for (int k : law_.present) {
+    for (std::size_t place = 0; place < law_.present.size(); ++place) {
+      const int m = static_cast<int>(place), k = law_.present[place];
       order_.clear();
       for (long i : start.wet) {
         diag[i] = 1.0 + std::max(inc.depthChange(i), 0.0) / law_.depth;
         int givers = 0;
-        eachFace(inc, i, k, [&](long, double out) {
+        eachFace(inc, i, m, [&](long, double out) {
           if (out > 0.0) diag[i] += out;
           else ++givers;
         });
@@ -1231,7 +1301,7 @@ public:
         if (givers == 0) order_.push_back(i);
       }
       for (std::size_t q = 0; q < order_.size(); ++q)
-        eachFace(inc, order_[q], k, [&](long j, double out) {
+        eachFace(inc, order_[q], m, [&](long j, double out) {
           if (out > 0.0 && --waits_[j] == 0) order_.push_back(j);
         });
       ring_.clear();
@@ -1246,7 +1316,7 @@ public:
           double at = 0.0;
           double sum = start.active[i * types + t];
           if (dz < 0.0) sum += start.taken(i, -dz, t, types, at);
-          eachFace(inc, i, k, [&](long j, double out) {
+          eachFace(inc, i, m, [&](long j, double out) {
             if (out < 0.0 && waits_[j] == 0) sum -= out * active[j * types + t];
           });
           return sum;
@@ -1262,7 +1332,7 @@ public:
           const long i = ring_[l];
           double* row = system_.row(static_cast<long>(l));
           row[0] = diag[i];
-          eachFace(inc, i, k, [&](long j, double out) {
+          eachFace(inc, i, m, [&](long j, double out) {
             const int side = j == i - 1 ? 1 : j == i + 1 ? 2 : j < i ? 3 : 4;
             if (out < 0.0 && waits_[j] > 0) row[side] = out;
           });
@@ -1280,16 +1350,16 @@ public:
   }
 
 private:
-  /// Calls f(j, out) for the faces of node i that carry class k: out > 0 is
+  /// Calls f(j, out) for the faces of node i that carry class m: out > 0 is
   /// the part of the class volume of i that goes to j, out < 0 minus the
   /// part of that of j that comes to i
   template <class F>
-  void eachFace(const Increment& inc, long i, int k, F&& f) const {
+  void eachFace(const Increment& inc, long i, int m, F&& f) const {
     const int ix = static_cast<int>(i % law_.nx);
     const int iy = static_cast<int>(i / law_.nx);
     const auto face = [&](int side, long owner, long j, double sign) {
-      const double flux = sign * inc.flux(side, owner, k);
-      const double phi = inc.coefficient(side, owner, k) / law_.depth;
+      const double flux = sign * inc.flux(side, owner, m);
+      const double phi = inc.coefficient(side, owner, m) / law_.depth;
       if (flux > 0.0) f(j, phi);
       if (flux < 0.0) f(j, -phi);
     };
@@ -1310,11 +1380,14 @@ private:
 /// The law takes each class by its share of the surface, bare rock
 /// included, and lets the others lie. Strata's exchange wears bare rock as
 /// a whole, so the grains have to be loose before it
-void loosen(Strata& strata, long i, double fall, std::vector<double>& grains) {
+void loosen(Strata& strata, const Columns& columns, long i, double fall,
+            std::vector<double>& grains) {
   const double reach = strata.activeDepth() + fall;
   double cover = 0.0;
-  for (int layer = strata.layers(); layer >= 1 && cover < reach; --layer)
-    cover += strata.thickness(i, layer);
+  // Strata counts the rock as layer 0
+  for (long q = columns.first[i]; q < columns.first[i + 1] && cover < reach;
+       ++q)
+    cover += strata.thickness(i, columns.layer[q] + 1);
   if (cover >= reach) return;
   std::fill(grains.begin(), grains.end(), 0.0);
   strata.cut(i, reach, true, grains.data());
@@ -1324,7 +1397,8 @@ void loosen(Strata& strata, long i, double fall, std::vector<double>& grains) {
 /// Applies a solved increment to the bed through Strata
 class Commit {
 public:
-  explicit Commit(const Law& law) : law_(law) {
+  Commit(const Law& law, const Columns& columns)
+      : law_(law), columns_(columns) {
     const std::size_t n = law.n;
     in_.assign(n * law.types, 0.0);
     out_.assign(n * law.types, 0.0);
@@ -1395,11 +1469,12 @@ private:
     std::fill(out, out + types, 0.0);
     std::fill(capacity, capacity + classes, 0.0);
     eachFace(i, [&](int side, long owner, long j, double sign) {
-      for (int k : law_.present) {
-        const double f = sign * inc_->flux(side, owner, k);
+      for (std::size_t m = 0; m < law_.present.size(); ++m) {
+        const int k = law_.present[m], at = static_cast<int>(m);
+        const double f = sign * inc_->flux(side, owner, at);
         if (f == 0.0) continue;
         const std::size_t from = (f > 0.0 ? i : j) * types;
-        if (f > 0.0) capacity[k] += inc_->coefficient(side, owner, k);
+        if (f > 0.0) capacity[k] += inc_->coefficient(side, owner, at);
         for (int t = k * sources; t < (k + 1) * sources; ++t) {
           double v = std::fabs(f) * keep_[from + t];
           if (sources > 1) v *= share_[from + t];
@@ -1426,10 +1501,12 @@ private:
       bool less = false;
       for (int t = 0; t < types; ++t) {
         const std::size_t at = i * types + t;
-        const double left =
-            active == nullptr ? inc_->classVolume(i, t) : (*active)[at];
-        if (!(out_[at] > 0.0) || left > kScarce) continue;
-        const double there = in_[at] + stock(i, t, arrays);
+        if (!(out_[at] > 0.0)) continue;
+        const double left = active == nullptr
+                                ? inc_->classVolume(i, law_.place[t])
+                                : (*active)[at];
+        if (left > kScarce) continue;
+        const double there = in_[at] + stock(i, t, start, arrays);
         if (out_[at] <= there) continue;
         keep_[at] *= there / out_[at];
         less = true;
@@ -1450,7 +1527,8 @@ private:
 
   /// All that the column of node i has of type t, with that of the rock
   /// that will be broken (see loosen)
-  double stock(long i, int t, const Arrays& arrays) const {
+  double stock(long i, int t, const Start& start,
+               const Arrays& arrays) const {
     const int types = law_.types;
     double fall = 0.0, cover = 0.0;
     double sum = arrays.active[i * types + t];
@@ -1458,9 +1536,11 @@ private:
       fall += out_[i * types + q] - in_[i * types + q];
       cover += arrays.active[i * types + q];
     }
-    for (const double* v : arrays.layers) {
-      sum += v[i * types + t];
-      for (int q = 0; q < types; ++q) cover += v[i * types + q];
+    // The layers with grains, the lowest first
+    for (long s = start.first[i + 1] - 1; s >= start.first[i]; --s) {
+      const double* v = arrays.layers[start.layer[s]] + i * types;
+      sum += v[t];
+      for (int q = 0; q < types; ++q) cover += v[q];
     }
     const double reach = law_.depth + std::max(0.0, fall);
     return sum + std::max(0.0, reach - cover) * arrays.rock[i * types + t];
@@ -1478,7 +1558,7 @@ private:
       outflow += planned[t];
     }
     if (!(inflow > 0.0) && !(outflow > 0.0)) return 0.0;
-    loosen(strata, i, std::max(0.0, outflow - inflow), extra_);
+    loosen(strata, columns_, i, std::max(0.0, outflow - inflow), extra_);
     if (!(outflow > 0.0)) return strata.settle(i, load_.data());
     const double* capacity = &capacity_[i * law_.classes];
     const double fastest =
@@ -1514,6 +1594,7 @@ private:
   }
 
   const Law& law_;
+  const Columns& columns_;
   const Increment* inc_ = nullptr;
   std::vector<double> in_, out_;    // per node and type, m
   std::vector<double> keep_;        // part of the planned outflow given
@@ -1564,6 +1645,21 @@ void rates(const State& u, const Start& from, int classes, double length,
       r.a[q] = (u.a[q] - from.a[q]) / length;
   }
 }
+
+/// The rates of an attempt that was rejected: over its first half and over
+/// all of its length `span`, both from the start that the next attempt has.
+/// The rate of an implicit increment changes smoothly with its length
+struct Tried {
+  State half, whole;
+  double span = 0.0;  // 0: none
+
+  /// Guess for the end of an increment of `length`, by a straight line
+  /// through the two rates
+  void at(const Start& from, int classes, double length, State& guess) const {
+    const double w = (length - 0.5 * span) / (0.5 * span);
+    lead(from, classes, length, half, 1.0 - w, whole, w, guess);
+  }
+};
 
 /// The rates of the two halves of an increment and its length, from which
 /// the next one is guessed
@@ -1628,13 +1724,14 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
   }
   if (!(end > begin)) return true;
   if (strata.layers() < 1) strata.beginLayer();
-  std::vector<double> dean(classes);
+  std::vector<double> slope(classes);  // (2/3) A^(3/2) of Dean's slope
   for (int k = 0; k < classes; ++k) {
     if (!(settings.settling[k] > 0.0)) {
       error = "settling speeds must be above 0";
       return false;
     }
-    dean[k] = deanFactor(settings.settling[k]);
+    slope[k] = kDeanSlopeFactor *
+               std::pow(deanFactor(settings.settling[k]), kDeanSlopePower);
   }
   const double depth = strata.activeDepth();
   const double sea = settings.sea_level;
@@ -1658,29 +1755,36 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
   law.dx = settings.cellside;
   law.sea = sea;
   law.depth = depth;
+  law.place.assign(classes, -1);
   for (int k = 0; k < classes; ++k)
-    if (present[k]) law.present.push_back(k);
-  law.diffusivity = diffusivity;
+    if (present[k]) {
+      law.place[k] = static_cast<int>(law.present.size());
+      law.present.push_back(k);
+    }
+  const int b = static_cast<int>(law.present.size());
+  if (b == 0) return true;  // no grains, nothing to move
   for (int side = 0; side < 2; ++side) {
-    law.drive[side].assign(n * classes, 0.0);
+    law.drive[side].assign(n * b, 0.0);
     for (long i = 0; i < n; ++i) {
       if (side == 0 ? i % nx + 1 >= nx : i / nx + 1 >= ny) continue;
       const long j = side == 0 ? i + 1 : i + nx;
-      for (int k = 0; k < classes; ++k)
-        // (2/3) A^(3/2) of Dean's slope, times e_f . n
-        law.drive[side][i * classes + k] =
-            kDeanSlopeFactor * std::pow(dean[k], kDeanSlopePower) *
-            faceDirection(direction, side == 0, i * classes + k,
-                          j * classes + k);
+      for (int m = 0; m < b; ++m) {
+        const int k = law.present[m];
+        law.drive[side][i * b + m] =
+            slope[k] * faceDirection(direction, side == 0, i * classes + k,
+                                     j * classes + k);
+      }
     }
   }
+  const Columns columns(strata);
   Increment whole(law), half(law);
   Sources split(law);
-  Commit commit(law);
+  Commit commit(law, columns);
   std::vector<double> typeActive;
   const std::vector<double>* const active = sources > 1 ? &typeActive : nullptr;
   Start start, middle;
   Course course;
+  Tried tried;
   State guess, wholeRate, firstRate;
   Grid topCopy;
   Strata strataCopy;
@@ -1701,7 +1805,8 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
     // the next call may begin with
     const double due = dt;
     if (dt >= end - t || end - t - dt <= kSliver * span) dt = end - t;
-    if (fresh) readStart(top, strata, sea, start);
+    if (fresh)
+      readStart(top, strata, columns, law.present, sea, t, diffusivity, start);
     // Counts a failed solve by its cause
     const auto solved = [&](Outcome o) {
       if (o == kPivot) ++report.failed_pivot;
@@ -1709,34 +1814,35 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
       if (o == kLinear) ++report.failed_linear;
       return o == kSolved;
     };
-    course.ahead(start, classes, dt, guess);
-    bool ok = solved(whole.solve(start, t + 0.5 * dt, dt, guess, kOpenWhole,
-                                 report));
+    if (tried.span > 0.0) tried.at(start, b, dt, guess);
+    else course.ahead(start, b, dt, guess);
+    bool ok = solved(whole.solve(start, dt, guess, kOpenWhole, report));
     fresh = false;
     // Two halves on copies
     ShorefaceReport partial;
     partial.moved.assign(types, 0.0);
     if (ok) {
-      rates(whole.state(), start, classes, dt, wholeRate);
+      rates(whole.state(), start, b, dt, wholeRate);
       // At the middle: between the rates at the start and at the end
-      if (course.span > 0.0)
-        lead(start, classes, 0.5 * dt, course.last, 0.5, wholeRate, 0.5, guess);
+      if (tried.span > 0.0)
+        tried.at(start, b, 0.5 * dt, guess);
+      else if (course.span > 0.0)
+        lead(start, b, 0.5 * dt, course.last, 0.5, wholeRate, 0.5, guess);
       else
-        lead(start, classes, 0.5 * dt, wholeRate, 1.0, wholeRate, 0.0, guess);
-      ok = solved(half.solve(start, t + 0.25 * dt, 0.5 * dt, guess, kOpen,
-                             report));
+        lead(start, b, 0.5 * dt, wholeRate, 1.0, wholeRate, 0.0, guess);
+      ok = solved(half.solve(start, 0.5 * dt, guess, kOpen, report));
     }
     if (ok && sources > 1)
       ok = split.solve(half, start, typeActive, report.linear);
     if (ok) {
-      rates(half.state(), start, classes, 0.5 * dt, firstRate);
+      rates(half.state(), start, b, 0.5 * dt, firstRate);
       topCopy = top;
       strataCopy = strata;
       commit.apply(half, start, active, topCopy, strataCopy, partial);
-      readStart(topCopy, strataCopy, sea, middle);
-      lead(middle, classes, 0.5 * dt, wholeRate, 1.0, wholeRate, 0.0, guess);
-      ok = solved(half.solve(middle, t + 0.75 * dt, 0.5 * dt, guess, kOpen,
-                             report));
+      readStart(topCopy, strataCopy, columns, law.present, sea, t + 0.5 * dt,
+                diffusivity, middle);
+      lead(middle, b, 0.5 * dt, wholeRate, 1.0, wholeRate, 0.0, guess);
+      ok = solved(half.solve(middle, 0.5 * dt, guess, kOpen, report));
       if (ok && sources > 1)
         ok = split.solve(half, middle, typeActive, report.linear);
     }
@@ -1749,9 +1855,9 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
     double eh = 0.0, ep = 0.0;
     for (long i : start.wet) {
       eh = std::max(eh, std::fabs(whole.height(i) - half.height(i)));
-      for (int k = 0; k < classes; ++k)
-        ep = std::max(ep, std::fabs(whole.classVolume(i, k) -
-                                    half.classVolume(i, k)) / depth);
+      for (int m = 0; m < b; ++m)
+        ep = std::max(ep, std::fabs(whole.classVolume(i, m) -
+                                    half.classVolume(i, m)) / depth);
     }
     // Error as a part of its tolerance, the larger of the two
     const double err = std::max(eh / settings.height_tolerance,
@@ -1769,13 +1875,17 @@ bool shoreface(Grid& top, Strata& strata, double begin, double end,
       report.largest_share = std::max(report.largest_share, ep);
       ++report.increments;
       std::swap(course.first, firstRate);
-      rates(half.state(), middle, classes, 0.5 * dt, course.last);
+      rates(half.state(), middle, b, 0.5 * dt, course.last);
       course.span = dt;
+      tried.span = 0.0;
       t = end - t - dt <= 0.0 ? end : t + dt;
       report.next_increment = std::max(due, dt * factor);
       fresh = true;
     } else {
       ++report.rejected;
+      std::swap(tried.half, firstRate);
+      std::swap(tried.whole, wholeRate);
+      tried.span = dt;
     }
     dt *= factor;
   }

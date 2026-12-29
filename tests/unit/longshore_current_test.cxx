@@ -47,10 +47,9 @@ Grid plane() {
   return bed;
 }
 
-bool current(double offNormal, double mixing, Grid& vx, Grid& vy,
-             std::vector<WaveCondition>& conditions,
+bool current(const Grid& bed, double offNormal, double mixing, Grid& vx,
+             Grid& vy, std::vector<WaveCondition>& conditions,
              std::vector<WaveFieldResult>& fields, Checks& check) {
-  const Grid bed = plane();
   WaveCondition c;
   c.azimuth = 270.0 + offNormal;
   c.height = 1.0;
@@ -79,7 +78,7 @@ int plane30() {
   const Grid bed = plane();
 
   // M = 0: V = (pi / 2) G / (rho c_f u_*) at each node
-  if (!current(30.0, 0.0, vx, vy, conditions, fields, check)) return 1;
+  if (!current(bed, 30.0, 0.0, vx, vy, conditions, fields, check)) return 1;
   const WaveFieldResult& f = fields[0];
   double worst = 0.0, largest = 0.0;
   for (int iy = 0; iy < kNy; ++iy)
@@ -104,7 +103,8 @@ int plane30() {
   // M = 0.5 against the 1-D system of the same balance, solved
   // directly
   const double mixing = 0.5;
-  if (!current(30.0, mixing, vx, vy, conditions, fields, check)) return 1;
+  if (!current(bed, 30.0, mixing, vx, vy, conditions, fields, check))
+    return 1;
   const WaveFieldResult& g = fields[0];
   const int row = kNy / 2;
   std::vector<double> kappa(kNx, 0.0), r(kNx, 0.0), b(kNx, 0.0);
@@ -157,10 +157,47 @@ int normal() {
   Grid vx, vy;
   std::vector<WaveCondition> conditions;
   std::vector<WaveFieldResult> fields;
-  if (!current(0.0, 1.0, vx, vy, conditions, fields, check)) return 1;
+  if (!current(plane(), 0.0, 1.0, vx, vy, conditions, fields, check))
+    return 1;
   const double largest = std::max(arma::abs(vx).max(), arma::abs(vy).max());
   std::printf("normal waves: largest |V| %.2e m/s (1e-12)\n", largest);
   check(largest <= 1e-12, "V = 0");
+  return check.result();
+}
+
+/// One node of the beach raised to just below the sea. The waves give it
+/// all they lose on the way there, whatever its depth, and the friction goes
+/// to 0 with the depth: the speed must not grow in thinner water, but go to 0
+int thinWater() {
+  Checks check;
+  const int ix = 60, iy = kNy / 2;  // where the beach is 4 m deep
+  const std::vector<double> depths = {1.0,    0.5,    0.2,    0.1,
+                                      0.05,   1.0e-2, 1.0e-3, 1.0e-4,
+                                      1.0e-5, 1.0e-6, 1.0e-9};
+  for (double mixing : {0.0, 0.5}) {
+    std::vector<double> speed;
+    for (double d : depths) {
+      Grid bed = plane(), vx, vy;
+      bed(ix, iy) = -d;
+      std::vector<WaveCondition> conditions;
+      std::vector<WaveFieldResult> fields;
+      if (!current(bed, 30.0, mixing, vx, vy, conditions, fields, check))
+        return 1;
+      speed.push_back(std::hypot(vx(ix, iy), vy(ix, iy)));
+    }
+    std::printf("M = %.1f, speed in m/s at depth in m:", mixing);
+    for (std::size_t i = 0; i < depths.size(); ++i)
+      std::printf(" %.3g (%.0e)", speed[i], depths[i]);
+    std::printf("\n");
+    const std::size_t from = 3;  // the depth of 0.1 m, where the fade begins
+    check(speed[from] > 0.0, "there is a current at 0.1 m");
+    for (std::size_t i = from + 1; i < depths.size(); ++i)
+      check(speed[i] < speed[i - 1] || speed[i] < 0.02 * speed[from],
+            "the thinner the water, the slower");
+    // Without mixing nothing but the push moves the node
+    if (mixing == 0.0)
+      check(speed.back() < 1.0e-6 * speed[from], "V = 0 at depth 0");
+  }
   return check.result();
 }
 
@@ -170,6 +207,7 @@ int main(int argc, char** argv) {
   const std::string name = argc > 1 ? argv[1] : "";
   if (name == "current_plane") return plane30();
   if (name == "current_normal") return normal();
+  if (name == "current_thin") return thinWater();
   std::printf("unknown case '%s'\n", name.c_str());
   return 2;
 }

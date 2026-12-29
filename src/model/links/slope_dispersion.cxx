@@ -67,11 +67,13 @@ public:
     DiffusionSettings settings;
     settings.cellside = s_.cellside();
     settings.height_tolerance = s_.in->stability.height_tolerance;
+    settings.first_increment = next_increment_;
     DiffusionReport report;
     // Nothing crosses the edges of the grid
     if (!diffuse(state.top, state.strata, pass.begin, pass.end, diffusivity,
                  settings, report, error))
       return false;
+    next_increment_ = report.next_increment;
     if (state.stability)
       state.stability->solved(Scheme::Dispersion, report.increments,
                               report.rejected, report.largest_beta,
@@ -79,11 +81,15 @@ public:
     return true;
   }
 
+  void save(StateWriter& w) const override { w.put(next_increment_); }
+  void load(StateReader& r) override { r.get(next_increment_); }
+
 private:
   const std::string name_ = "dispersion";
   const LinkSettings& s_;
   std::vector<SlopeDispersionGroup> groups_;   // with the times of the pass
   std::vector<PiecewiseCurve> time_;           // of the settings
+  double next_increment_ = 0;                  // of the last pass, ka
 };
 
 } // namespace

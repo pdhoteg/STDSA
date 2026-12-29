@@ -6,7 +6,7 @@
 
 **Nearest analog.** syn-depositional growth faults of the Niger Delta and the Texas Gulf Coast (Frio Formation).
 
-**What to check.** Fault subsidence per step is the same at the start and the end (constant slip, about 1.16 m/ka at the fault). After 150 m of slip the hanging wall has sunk about 115 m next to the fault, two thirds of that 2 km away and a seventh 6 km away (detachment depth / tan(dip), widened by the shear angle): a rollover basin dipping back toward the fault. The two delta branches keep pace with it: a growth wedge up to 140 m thick against the fault (3.8 km3, 58 % mud) thins to nothing within 4 km, and the shoreline moves 5.0 km out, to 2 km beyond the fault; the deep basin farther east stays empty.
+**What to check.** Fault subsidence per step is the same at the start and the end (constant slip, about 1.16 m/ka at the fault). After 150 m of slip the hanging wall has sunk about 115 m next to the fault, two thirds of that 2 km away and a seventh 6 km away (detachment depth / tan(dip), widened by the shear angle): a rollover basin dipping back toward the fault. The two delta branches keep pace with it: a growth wedge up to 141 m thick against the fault (3.8 km3, 58 % mud) thins to nothing within 4 km, and the shoreline moves 5.0 km out, to 2 km beyond the fault; the deep basin farther east stays empty.
 
 Run (from the repository folder):
 

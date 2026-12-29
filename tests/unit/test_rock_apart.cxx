@@ -195,7 +195,7 @@ void bareOrCovered() {
           const double pores = 1.0 - cell.settings.porosity[k];
           const double loss = dt * fall[k] / cell.height;
           load[k] =
-            cell.flow.grains(0, 0, k) * (loss / (1.0 + loss)) / pores;
+            cell.flow.grains(0, 0, k) * -std::expm1(-loss) / pores;
           erosion[k] /= pores;
         }
         const BedChange change = strata.exchange(

@@ -6,7 +6,7 @@
 
 **Nearest analog.** post-rift deltas of the Nile and Niger margins, whose thick deltaic wedges are carried by flexural and thermal subsidence.
 
-**What to check.** Thermal subsidence grows eastward with the stretching, from about 1.3 m in the west to about 4.7 m over the most stretched area in 200 ka (summary: thermal subsidence at the end). The delta is large (378 km3, 3 Mt a year for 200 ka) and builds the coast 62 km out. Its load bends the plate down by up to 56 m under the thickest deposit (84 m, near the old coast) over a band wider than the delta, and up by about 1 m beyond it (summary: flexural deflection at the end, positive down): most of the room for the deposit is made by its own weight.
+**What to check.** Thermal subsidence grows eastward with the stretching, from about 1.3 m in the west to about 4.7 m over the most stretched area in 200 ka (summary: thermal subsidence at the end). The delta is large (378 km3, 3 Mt a year for 200 ka) and builds the coast 62 km out. Its load bends the plate down by up to 57 m under the thickest deposit (85 m, near the old coast) over a band wider than the delta, and up by about 1 m beyond it (summary: flexural deflection at the end, positive down): most of the room for the deposit is made by its own weight.
 
 Run (from the repository folder):
 

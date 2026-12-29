@@ -17,7 +17,7 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    The start beds of five examples for the tests and tools of the balanced
+    The start beds of six examples for the tests and tools of the balanced
     shoreface: bare rock of the given fractions, with their waves. Files
     tests/data/bed_*.txt: a comment, "nx ny", then the heights (m), x
     fastest, cells of 100 m, the sea at 0.
@@ -46,13 +46,14 @@ struct RealBed {
   double azimuth, height, period;
 };
 
-// Fractions and waves of the examples 05, 07, 22 and 57, from their run
+// Fractions and waves of the examples 05, 07, 22, 57 and 49, from their run
 // files; 20 has the waves of 07, which is a choice for the tests
 const RealBed kRealBeds[] = {{"05", {0.0, 0.5, 0.5}, 90.0, 2.0, 10.0},
                              {"07", {0.0, 0.5, 0.5}, 135.0, 1.5, 9.0},
                              {"20", {0.0, 0.5, 0.5}, 135.0, 1.5, 9.0},
                              {"22", {0.0, 0.8, 0.2}, 120.0, 1.5, 9.0},
-                             {"57", {0.0, 0.4, 0.6}, 90.0, 1.0, 8.0}};
+                             {"57", {0.0, 0.4, 0.6}, 90.0, 1.0, 8.0},
+                             {"49", {0.0, 0.3, 0.7}, 90.0, 1.5, 8.0}};
 
 /// A run on one of the beds
 class RealRun {
@@ -167,6 +168,29 @@ public:
         for (std::size_t t = 0; t < sum.size(); ++t) sum[t] += load[t];
       }
     return sum;
+  }
+
+  /// Begins a layer and lays grains of 1 mm on the shallow bed, as growing
+  /// carbonate would: `thickness` (m) where the water is up to 10 m deep,
+  /// but at most half of the depth. Adds their volume (m, summed over the
+  /// nodes) to `sum`, one value per type. The run must have this class
+  void grow(double thickness, std::vector<double>& sum) {
+    const double grain = 1.0e-3;  // m
+    const int k = static_cast<int>(
+        std::find(diameter_.begin(), diameter_.end(), grain) -
+        diameter_.begin());
+    sum.resize(strata.types(), 0.0);
+    strata.beginLayer();
+    std::vector<double> load(strata.types());
+    for (arma::uword i = 0; i < top.n_elem; ++i) {
+      const double depth = sea - top[i];
+      if (!(depth > 0.0) || depth > 10.0) continue;
+      std::fill(load.begin(), load.end(), 0.0);
+      const int t = k * strata.sources();
+      load[t] = std::min(thickness, 0.5 * depth);
+      sum[t] += load[t];
+      top[i] += strata.settle(i, load.data());
+    }
   }
 
   /// Largest volume (m, summed over the nodes) of a type that the deposits

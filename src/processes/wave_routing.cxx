@@ -38,6 +38,12 @@ Description
        its nodes are exchanged in their order; a face back to an earlier
        node keeps the flux of the last sweep, and the outflow of the later
        node is what is left after it, so that the volumes close exactly.
+       A face opens with the depth of the shallower of its two nodes: its
+       flow is that of the current times min(1, depth / 0.1 m). So a node
+       that fills up closes evenly, and what it no longer takes stays with
+       its neighbours or leaves them by their other sides. Of what finds no
+       room in a node with all sides nearly closed, they take only the part
+       that the widest is open; the rest is spilled as follows.
     4. What a node cannot hold below the sea and cannot send on is spilled:
        it fills the nodes around it that were wet at the start of the
        sub-step, the lowest first, each up to the sea, until nothing is
@@ -114,6 +120,19 @@ const double kChanged = 1.0e-9;
 // made shorter than it either, so that rejections end. A choice
 const double kSliver = 1.0e-9;
 
+// A node this close below the sea is full, m. On its way up to the sea a node
+// can end short of it by rounding: up to 1e5 times the active layer passes
+// through it, some 1e4 m with an error of 1e-12 m. As a wet node it would
+// let all that arrives pass on, as a dry one nothing. The same distance as
+// in the shoreface
+const double kFull = 1.0e-9;
+
+// A face is fully open where both of its nodes have at least this much water,
+// m; below it the flow through it goes to 0 with the depth, in a straight
+// line. Without it a film of water would carry as much as deep water. A
+// choice, not a measured value: the active layer of example 22
+const double kOpenDepth = 0.1;
+
 // Sides of a node: east, west, north, south
 enum Side { kEast = 0, kWest = 1, kNorth = 2, kSouth = 3 };
 const int kSides = 4;
@@ -183,9 +202,10 @@ private:
 
 /// Work arrays of one exchange
 struct Scratch {
-  std::vector<double> active, down, load, gross, carry;
+  std::vector<double> active, down, load, gross, carry, back;
   explicit Scratch(int types)
-      : active(types), down(types), load(types), gross(types), carry(types) {}
+      : active(types), down(types), load(types), gross(types), carry(types),
+        back(types) {}
   BedArrays arrays() {
     return {active.data(), down.data(), load.data(), gross.data(),
             carry.data()};
@@ -226,7 +246,7 @@ public:
         types_(strata.types()), sea_(sea), tally_(tally),
         arrays_(strata), scratch_(strata.types()) {
     wet_.assign(n_, 0);
-    for (long i = 0; i < n_; ++i) wet_[i] = sea_ - top_[i] > 0.0 ? 1 : 0;
+    for (long i = 0; i < n_; ++i) wet_[i] = sea_ - top_[i] > kFull ? 1 : 0;
 
     // Q_k / |V| of each node, the conditions in their order
     q_.assign(n_ * classes_, 0.0);
@@ -247,16 +267,24 @@ public:
     }
 
     // Outgoing speed of each side: the mean of the two nodes across an
-    // inner face (0.5 times their sum), the node itself at a grid edge
+    // inner face (0.5 times their sum), that of the node itself at a grid
+    // edge. All times the opening of the face, by the shallower node
     speed_.assign(n_ * kSides, 0.0);
     inward_.assign(n_ * kSides, 0);
+    open_.assign(n_, 0.0);
     for (long i = 0; i < n_; ++i) {
       if (!wet_[i]) continue;
       const int ix = static_cast<int>(i % nx_), iy = static_cast<int>(i / nx_);
       const auto side = [&](int s, long j, double u, bool edge) {
         if (!edge && !wet_[j]) return;
-        if (u > kLeastFaceSpeed) speed_[i * kSides + s] = u;
-        else if (edge && -u > kLeastFaceSpeed) inward_[i * kSides + s] = 1;
+        if (u > kLeastFaceSpeed) {
+          const double least = edge ? depth(i) : std::min(depth(i), depth(j));
+          const double open = std::min(1.0, least / kOpenDepth);
+          speed_[i * kSides + s] = u * open;
+          open_[i] = std::max(open_[i], open);
+        } else if (edge && -u > kLeastFaceSpeed) {
+          inward_[i * kSides + s] = 1;
+        }
       };
       side(kEast, i + 1,
            ix + 1 < nx_ ? 0.5 * (vx[i] + vx[i + 1]) : vx[i], ix + 1 == nx_);
@@ -302,7 +330,7 @@ public:
   /// Routes all nodes and spills what found no room
   void run() {
     order();
-    std::vector<double> load(types_);
+    std::vector<double> load(types_), back(types_);
     for (const std::vector<long>& part : parts_) {
       if (part.size() == 1) {
         const long i = part[0];
@@ -313,6 +341,8 @@ public:
         } else {
           commit(i, load.data());
         }
+        hold(i, arrays_.active + i * types_, load.data(), back.data());
+        if (any(back.data(), types_)) spills_.emplace_back(i, back);
         send(i, load.data());
       } else {
         cycle(part);
@@ -395,19 +425,55 @@ private:
   }
 
   /// Raises node i by dz. A node filled to the sea is set to the sea
-  /// exactly: top + (sea - top) can differ from the sea by a unit of the
-  /// last place, and the next sub-step would then find the node wet or
-  /// dry by the rounding (with one or more sources per class, say). The
-  /// height then differs from its column by that unit at most.
+  /// exactly: by rounding it can end a little below, and the fields of the
+  /// next sub-step would then find it wet or dry by that (with one or more
+  /// sources per class, say). The height then differs from its column by
+  /// kFull at most.
   void raise(long i, double dz) {
     const double room = sea_ - top_[i];
-    top_[i] = room > 0.0 && dz >= room ? sea_ : top_[i] + dz;
+    const bool full = room > 0.0 && dz > 0.0 && dz >= room - kFull;
+    top_[i] = full ? sea_ : top_[i] + dz;
   }
 
   /// The part of `amount` arriving at node i that fits below the sea
   double fits(long i, double amount) const {
     const double room = std::max(0.0, sea_ - top_[i]);
     return amount > room ? room / amount : 1.0;
+  }
+
+  double depth(long i) const { return sea_ - top_[i]; }
+
+  /// Splits the load that leaves node i. What the current carries by its
+  /// capacity goes through the sides: the capacity has their opening in it.
+  /// The rest found no room below the sea. Of that the sides take only the
+  /// part that the widest of them is open, and `back` gets what is left, to be
+  /// spilled: so the node goes evenly over to one with all sides closed.
+  /// `active` is its active layer after the exchange
+  void hold(long i, const double* active, double* load, double* back) const {
+    std::fill(back, back + types_, 0.0);
+    if (open_[i] >= 1.0) return;
+    std::vector<double> through(types_, 0.0);
+    if (capacity_[i] > 0.0) carried(i, active, through.data());
+    for (int t = 0; t < types_; ++t) {
+      back[t] = (1.0 - open_[i]) * std::max(0.0, load[t] - through[t]);
+      load[t] -= back[t];
+    }
+  }
+
+  /// What the capacity of node i carries of each type with this active
+  /// layer, and with the wear of bare rock
+  void carried(long i, const double* active, double* through) const {
+    const double depth = strata_.activeDepth();
+    const double* mobility = &mobility_[i * types_];
+    const double* rock = strata_.rock(i);
+    const double filled = sum(active, types_);
+    const double bare =
+        filled < depth ? capacity_[i] * (1.0 - filled / depth) *
+                             rockMobility(types_, rock, mobility)
+                       : 0.0;
+    for (int t = 0; t < types_; ++t)
+      through[t] =
+          capacity_[i] * mobility[t] * active[t] / depth + rock[t] * bare;
   }
 
   /// The exchange of node i with `load` arriving; `load` receives what
@@ -450,29 +516,22 @@ private:
     const BedChange made = strata_.exchange(
         i, load, (1.0 - s) * capacity_[i], mobility, limits(i));
     raise(i, made.dz);
-    const double depth = strata_.activeDepth();
-    const double* active = arrays_.active + i * types_;
-    const double* rock = strata_.rock(i);
-    const double filled = sum(active, types_);
-    const double bare =
-        filled < depth ? capacity_[i] * (1.0 - filled / depth) *
-                             rockMobility(types_, rock, mobility)
-                       : 0.0;
+    std::vector<double> through(types_);
+    carried(i, arrays_.active + i * types_, through.data());
     for (int t = 0; t < types_; ++t) {
-      const double through =
-          capacity_[i] * mobility[t] * active[t] / depth + rock[t] * bare;
-      tally_.in[t] += s * through;
-      load[t] += s * through;
+      tally_.in[t] += s * through[t];
+      load[t] += s * through[t];
     }
   }
 
   /// The same exchange as a trial that changes nothing (as
-  /// Strata::exchange does it)
+  /// Strata::exchange does it); `out` receives what leaves by the sides
   void trial(long i, const double* in, double* out) {
     if (!(fastest_[i] > 0.0)) {
       const double part = fits(i, sum(in, types_));
       for (int t = 0; t < types_; ++t)
         out[t] = part >= 1.0 ? 0.0 : in[t] - in[t] * part;
+      hold(i, arrays_.active + i * types_, out, scratch_.back.data());
       return;
     }
     if (!(capacity_[i] > 0.0) && !any(in, types_)) {
@@ -492,6 +551,7 @@ private:
                              a);
     }
     std::copy(a.load, a.load + types_, out);
+    hold(i, a.active, out, scratch_.back.data());
   }
 
   /// Sends the load that leaves node i through its sides, by their
@@ -596,6 +656,9 @@ private:
       }
       std::copy(&inflow_[i * types_], &inflow_[(i + 1) * types_], in.begin());
       commit(i, in.data());
+      std::vector<double> back(types_);
+      hold(i, arrays_.active + i * types_, in.data(), back.data());
+      if (any(back.data(), types_)) spills_.emplace_back(i, back);
       // What leaves: the fluxes already credited to earlier nodes, then the
       // rest by the shares of the other sides
       double rest = 0.0;
@@ -710,6 +773,7 @@ private:
   StrataArrays arrays_;
   Scratch scratch_;
   std::vector<char> wet_, inward_;
+  std::vector<double> open_;  // opening of the widest side out, 0 to 1
   std::vector<double> q_, fastest_, speed_, capacity_, mobility_, share_,
       self_, inflow_;
   std::vector<std::vector<long>> parts_;

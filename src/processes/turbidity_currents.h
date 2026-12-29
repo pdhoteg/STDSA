@@ -123,8 +123,13 @@ public:
   double taken(int type) const { return sum(taken_, type); }
 
 private:
+  struct Work;
+
   double sum(const std::vector<double>& values, int type) const;
-  void rowExchange(int iy, double dt, double times, bool ends);
+  void rowExchange(int iy, double dt, double times, Work& work);
+  void settleCell(int ix, int iy, double times, double* load);
+  void countGain(int iy, int type, double gain);
+  bool rockWears(int ix, int iy) const;
 
   TurbidityFlow& flow_;
   Strata& strata_;

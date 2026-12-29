@@ -127,7 +127,7 @@ std::vector<double> pairs(const std::vector<double>& fine) {
 }
 
 void time() {
-  // Errors of the table in section 5.5, and twice these as limits
+  // Limits: twice the errors that the scheme had when it was written
   const int increments[3] = {100, 200, 400};
   const double height[3] = {0.99e-3, 0.46e-3, 0.20e-3};  // m
   const double coarse[3] = {0.0034, 0.0016, 0.0007};
@@ -146,7 +146,7 @@ void time() {
 }
 
 void cells() {
-  const double height[3] = {9.5e-3, 3.3e-3, 2.8e-3};   // m, section 5.5
+  const double height[3] = {9.5e-3, 3.3e-3, 2.8e-3};   // m
   const double coarse[3] = {0.0094, 0.0062, 0.0038};   // mean difference
   Slope before = run(20, 1600);
   for (int i = 0; i < 3; ++i) {

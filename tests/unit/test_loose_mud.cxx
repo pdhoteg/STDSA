@@ -296,15 +296,16 @@ void gullyLooseDeposits() {
 }
 
 /// The same loose deposits, thicker, under weak currents that do not reach
-/// the rock
+/// the rock. With ever shorter increments the deeper of the two gullies
+/// tends to a depth of 75 m; a third of that is left below it.
 void gullyAboveRock() {
   std::printf("150 m3/s\n");
-  twoGullies({150.0, 1.25, 1.25, 60.0, 0.75}, true);
-  // This one cuts by up to 50 m in one event. A shortened event multiplies
+  twoGullies({150.0, 1.25, 1.25, 100.0, 0.75}, true);
+  // This one cuts by about 75 m in one event. A shortened event multiplies
   // each change of the bed, which is too coarse for so much: the distance
   // falls with the time that is computed. So it is only told.
   std::printf("200 m3/s\n");
-  twoGullies({200.0, 1.67, 1.67, 60.0, 0.75}, true, false);
+  twoGullies({200.0, 1.67, 1.67, 100.0, 0.75}, true, false);
 }
 
 } // namespace

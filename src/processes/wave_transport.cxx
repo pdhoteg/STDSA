@@ -36,6 +36,7 @@ Description
 #include <numeric>
 
 #include "core/detmath.h"
+#include "processes/piecewise.h"
 #include "processes/wave_physics.h"
 
 namespace stdsa {
@@ -56,6 +57,30 @@ const double kCube = 4.0 / (3.0 * kPi);
 const double kFifth = 16.0 / (15.0 * kPi);
 const double kSquare = 0.5;
 
+// Swart's f_w between 2^e and 2^(e + 1) for r = A / k_s, e from 0 to 39
+// (r up to 1e12; beyond, it is found directly): one piecewise polynomial for
+// each doubling of r, since f_w goes with a power of r. With 16 intervals
+// its largest relative error is 1e-14
+const int kDoublings = 40;
+const int kFrictionIntervals = 16;
+
+/// f_w for r > kSwartLimit (Swart 1974, eq. 6.73)
+double swartLaw(double r) {
+  return dm::exp(kSwartExpFactor * dm::pow(r, kSwartExponent) -
+                 kSwartOffset);
+}
+
+std::vector<Piecewise<1>> frictionTables() {
+  std::vector<Piecewise<1>> tables;
+  for (int e = 0; e < kDoublings; ++e)
+    // r = m 2^(e + 1), with m from 1/2 to 1 as std::frexp gives it
+    tables.emplace_back(0.5, 1.0, kFrictionIntervals,
+                        [e](double m, double* out) {
+                          out[0] = swartLaw(std::ldexp(m, e + 1));
+                        });
+  return tables;
+}
+
 /// (rho_s - rho) g (1 - p): the weight of a unit of bed under water
 double weight(double porosity) {
   return (kRhoGrain - kRho) * kGravity * (1.0 - porosity);
@@ -70,7 +95,13 @@ double swartFriction(double orbital, double period, double roughness) {
                        ? excursion / roughness
                        : std::numeric_limits<double>::infinity();
   if (r <= kSwartLimit) return kSwartRough;
-  return dm::exp(kSwartExpFactor * dm::pow(r, kSwartExponent) - kSwartOffset);
+  static const std::vector<Piecewise<1>> tables = frictionTables();
+  int exponent = 0;
+  const double m = std::frexp(r, &exponent);
+  if (exponent > kDoublings || !std::isfinite(r)) return swartLaw(r);
+  double fw;
+  tables[exponent - 1].values(m, &fw);
+  return fw;
 }
 
 double settlingSpeed(double diameter, double own_speed) {
@@ -190,8 +221,9 @@ void waveDiffusivity(const std::vector<WaveCondition>& conditions,
         double hrms = fields[c].hrms[i];
         if (!(hrms > 0.0)) continue;
         const double period = conditions[c].period;
-        hrms = std::min(hrms, tables[c].largestHeight(h));
-        const double ub = tables[c].orbital(hrms, h);
+        const WaveAtDepth w = tables[c].at(h);
+        hrms = std::min(hrms, w.largest);
+        const double ub = 0.5 * tables[c].omega() * hrms * w.per_sinh;
         const double fw = swartFriction(ub, period, ks[i]);
         const double tau = conditions[c].share;
         for (int kk = 0; kk < classes; ++kk) {

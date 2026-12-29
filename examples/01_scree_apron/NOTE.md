@@ -6,7 +6,7 @@
 
 **Nearest analog.** Death Valley range-front fans (e.g. Hanaupah, Badwater), California.
 
-**What to check.** The mountain front of 60 to 80 km2 catchments drops debris where the rivers leave their canyons: fans up to 25 m thick at x = 1.5-3 km, at the foot of the front (0.24 km3 in all), gravel 0.45 of the deposit at the canyon mouths, 0.34 at the toe. The real fans are 2-6 km long with slopes of 1-5 %: here they are shorter, and much of the sediment passes on in thin channel belts, because the rivers have no debris flows, which build the steep upper parts of such fans.
+**What to check.** The mountain front of 60 to 80 km2 catchments drops debris where the rivers leave their canyons: fans up to 25 m thick at x = 1.5-3 km, at the foot of the front (0.38 km3 in all), gravel 0.45 of the deposit at the canyon mouths, 0.40 at the toe. The volume left behind depends on the paths the channels happen to take: 0.24 to 0.40 km3 with start beds moved by a millionth of a metre. The real fans are 2-6 km long with slopes of 1-5 %: here they are shorter, and much of the sediment passes on in thin channel belts, because the rivers have no debris flows, which build the steep upper parts of such fans.
 
 Run (from the repository folder):
 

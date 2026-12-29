@@ -6,7 +6,7 @@
 
 **Nearest analog.** Holocene transgression of the US mid-Atlantic shelf.
 
-**What to check.** Sea level rises 60 m in 20 ka and the shoreline goes back 35 km. The river first builds a lowstand delta up to 38 m thick at x = 55-72 km, which drowns; then it backsteps and leaves 2-4 m of sand and mud on the shelf and a valley fill along its course. In the last 6 ka a new delta keeps the coast near the river in advance of the coast beside it (14 km3 in all).
+**What to check.** Sea level rises 60 m in 20 ka and the shoreline goes back 36 km. The river first builds a lowstand delta up to 36 m thick at x = 55-72 km, which drowns; then it backsteps and leaves 2-4 m of sand and mud on the shelf and a valley fill along its course. In the last 6 ka a new delta keeps the coast near the river in advance of the coast beside it (14 km3 in all).
 
 Run (from the repository folder):
 

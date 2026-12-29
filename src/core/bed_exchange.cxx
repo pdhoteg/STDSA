@@ -92,7 +92,6 @@ double solveDown(int n, double depth, const double* gross, const double* c) {
     double s = 0.0;
     double slope = 0.0;
     for (int k = 0; k < n; ++k) {
-      if (gross[k] == 0.0) continue;  // adds nothing
       const double d = depth + down + c[k];
       const double part = gross[k] / d;
       s += part;
@@ -125,9 +124,8 @@ double solveCapacity(int n, double p, double t, const double* gross,
     double s = 0.0;
     double slope = 0.0;
     for (int k = 0; k < n; ++k) {
-      if (!(mobility[k] > 0.0)) continue;
       const double d = p + capacity * mobility[k];
-      const double part = gross[k] / d;
+      const double part = mobility[k] > 0.0 ? gross[k] / d : 0.0;
       s += part;
       slope += part * (mobility[k] / d);
     }
@@ -186,33 +184,25 @@ double solveBareRock(int n, double depth, double rest, double rockSpeed,
   return capacity;
 }
 
+// The loops below compute both results of a choice and take one. That is
+// faster than a jump that depends on the grains, which cannot be foreseen.
+// With an infinite c the product part * c means nothing, and is not taken.
+
 /// Shares out G when the bed rises. The largest of the three parts is the
 /// difference, so their sum is G to rounding and none is negative.
 void splitRising(int n, double depth, double down, const BedArrays& out) {
+  const bool deep = down >= depth;
   for (int k = 0; k < n; ++k) {
     const double g = out.gross[k];
-    if (g == 0.0) {  // the same zeros as below, without the division
-      out.active[k] = out.down[k] = out.load[k] = 0.0;
-      continue;
-    }
     const double c = out.carry[k];
     const double part = g / (depth + down + c);
-    double stays = part * depth;
-    double sinks = part * down;
-    double leaves;
-    if (c >= depth && c >= down) {
-      leaves = (g - stays) - sinks;
-    } else {
-      leaves = part * c;
-      if (down >= depth) {
-        sinks = (g - stays) - leaves;
-      } else {
-        stays = (g - sinks) - leaves;
-      }
-    }
-    out.active[k] = stays;
-    out.down[k] = sinks;
-    out.load[k] = leaves;
+    const double stays = part * depth;
+    const double sinks = part * down;
+    const double leaves = part * c;
+    const bool fast = (c >= depth) & (c >= down);
+    out.active[k] = fast || deep ? stays : (g - sinks) - leaves;
+    out.down[k] = !fast && deep ? (g - stays) - leaves : sinks;
+    out.load[k] = fast ? (g - stays) - sinks : leaves;
   }
 }
 
@@ -221,21 +211,16 @@ double splitFalling(int n, double depth, const BedArrays& out) {
   double thickness = 0.0;
   for (int k = 0; k < n; ++k) {
     const double g = out.gross[k];
-    out.down[k] = 0.0;
-    if (g == 0.0) {  // the same zeros as below, without the division
-      out.active[k] = out.load[k] = 0.0;
-      continue;
-    }
     const double c = out.carry[k];
     const double part = g / (depth + c);
-    if (c > depth) {
-      out.active[k] = part * depth;
-      out.load[k] = g - out.active[k];
-    } else {
-      out.load[k] = part * c;
-      out.active[k] = g - out.load[k];
-    }
-    thickness += out.active[k];
+    const double stays = part * depth;
+    const double leaves = part * c;
+    const bool fast = c > depth;
+    const double active = fast ? stays : g - leaves;
+    out.active[k] = active;
+    out.load[k] = fast ? g - stays : leaves;
+    out.down[k] = 0.0;
+    thickness += active;
   }
   return thickness;
 }
@@ -263,12 +248,16 @@ BedResult exchangeWithCarry(const Bed& bed, LayersBelow& below,
   const double depth = bed.depth;
   BedResult result;
 
-  // Thickness of the active layer if nothing crosses its lower boundary
+  // Thickness of the active layer if nothing crosses its lower boundary, and
+  // the part of each type that would stay in it
   double thickness = 0.0;
+  double* weight = out.down;  // free until the parts are shared out
   for (int k = 0; k < n; ++k) {
-    out.gross[k] = bed.active[k] + load[k];
-    if (out.gross[k] != 0.0)  // a type that is not there adds nothing
-      thickness += out.gross[k] * (depth / (depth + out.carry[k]));
+    const double g = bed.active[k] + load[k];
+    const double w = depth / (depth + out.carry[k]);
+    out.gross[k] = g;
+    weight[k] = w;
+    thickness += g * w;
   }
 
   if (thickness > depth) {
@@ -276,9 +265,6 @@ BedResult exchangeWithCarry(const Bed& bed, LayersBelow& below,
     result.down = solveDown(n, depth, out.gross, out.carry);
     splitRising(n, depth, result.down, out);
   } else {
-    // Part of each type that would stay in the active layer
-    double* weight = out.down;  // free until the parts are shared out
-    for (int k = 0; k < n; ++k) weight[k] = depth / (depth + out.carry[k]);
     while (thickness < depth) {
       const double* layer = below.next();
       if (!layer) break;

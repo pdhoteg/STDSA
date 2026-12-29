@@ -6,7 +6,7 @@
 
 **Nearest analog.** relay ramps of the Gulf of Suez rift, Egypt, and of the Gulf of Corinth rift, Greece.
 
-**What to check.** Before linkage (40 ka) two hanging-wall depocentres, about 28 m of subsidence each, are separated by the relay ramp (about 13 m at x = 6.2, y = 5.2 km), which carries the river into the rift; the log reports the link. After it a diagonal breaching fault cuts the ramp and the joined fault subsides along its whole length: at the ramp from 0.33 to about 0.97 m/ka, and its fill thickens from 24 m at the link to 86 m at the end. The summary shows the faulted area growing (fault subsidence first step: max 0.89 m/ka over 53 km2; last step: max 1.05 m/ka over 60 km2) and wedges thickening into the faults (max 103 m). The rivers fill the rift (3.4 km3) and build the coast 6.8 km out. With [time] rounds = 2 the error of the step can be seen (examples/step_error.py).
+**What to check.** Before linkage (40 ka) two hanging-wall depocentres, about 28 m of subsidence each, are separated by the relay ramp (about 13 m at x = 6.2, y = 5.2 km), which carries the river into the rift; the log reports the link. After it a diagonal breaching fault cuts the ramp and the joined fault subsides along its whole length: at the ramp from 0.33 to about 0.97 m/ka, and its fill thickens from 24 m at the link to 86 m at the end. The summary shows the faulted area growing (fault subsidence first step: max 0.89 m/ka over 53 km2; last step: max 1.05 m/ka over 60 km2) and wedges thickening into the faults (max 102 m). The rivers fill the rift (3.4 km3) and build the coast 6.8 km out. With [time] rounds = 2 the error of the step can be seen (examples/step_error.py).
 
 Run (from the repository folder):
 

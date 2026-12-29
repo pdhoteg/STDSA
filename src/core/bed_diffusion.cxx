@@ -40,7 +40,7 @@ Description
     Threads: every loop over nodes runs row by row, and every value of a
     node is computed by the same operations in the same order whatever the
     thread. Maxima are taken per row and then over the rows in order. The
-    grains move in one sequence, from the highest Hbar down.
+    grains move in one sequence, each node after the nodes that feed it.
 \*---------------------------------------------------------------------------*/
 
 #include "core/bed_diffusion.h"
@@ -48,13 +48,8 @@ Description
 #include <algorithm>
 #include <cmath>
 #include <new>
-#include <numeric>
 #include <utility>
 #include <vector>
-
-#ifdef _OPENMP
-#include <omp.h>
-#endif
 
 #include "core/phi_series.h"
 
@@ -74,21 +69,24 @@ const double kBetaMargin = 0.99;
 // grows without end as dt shrinks.
 const int kMaxShrinks = 50;
 
-// Attempts of one call (section 5.3)
+// Attempts of one call
 const int kMaxAttempts = 100000;
 
-// Factors of the next dt (section 5.3): dt min(2, max(0.2, 0.9 sqrt(eps/e)))
+// Factors of the next dt: dt min(2, max(0.2, 0.9 sqrt(eps/e)))
 const double kMostGrowth = 2.0;
 const double kLeastGrowth = 0.2;
 const double kSafety = 0.9;
 
-// A shortfall of the exchange above this is cut from the bed (section 5.4)
+// A shortfall of the exchange above this is cut from the bed
 const double kShortfall = 1.0e-12;
 
 // Grids with fewer nodes run on one thread: a row of the work costs a few
 // nanoseconds per node, so below about a thousand nodes the start of the
 // threads costs more than it saves.
 const long kParallelNodes = 1024;
+
+// Mark of a node whose grains have moved; above the 4 feeders it can have
+const unsigned char kDone = 255;
 
 /// Calls f(row) for all rows, in parallel if asked
 template <class F>
@@ -99,22 +97,6 @@ void forRows(int rows, bool parallel, const F& f) {
 #else
   (void)parallel;
   for (int row = 0; row < rows; ++row) f(row);
-#endif
-}
-
-int threadId() {
-#ifdef _OPENMP
-  return omp_get_thread_num();
-#else
-  return 0;
-#endif
-}
-
-int threadCount() {
-#ifdef _OPENMP
-  return std::max(1, omp_get_max_threads());
-#else
-  return 1;
 #endif
 }
 
@@ -129,9 +111,15 @@ public:
   Solver(Grid& top, Strata& strata, const DiffusivityAt& diffusivity,
          double cellside);
 
+  /// Reads the bed at the start of an increment
+  void readBed();
+
   /// D of the nodes and faces for the given time and heights, and rho
   bool evaluate(double time, const Grid& heights, std::string& error);
   double rho() const { return rho_; }
+
+  /// True if the last `evaluate` found the faces as they were before it
+  bool sameFaces() const { return sameFaces_; }
 
   /// Hbar - m for the faces of the last `evaluate`
   bool integrate(double beta, std::string& error);
@@ -148,7 +136,7 @@ public:
   void move(double dt);
 
 private:
-  double nodeDiffusivity(long node, const double* d, double* surface) const;
+  double nodeDiffusivity(long node) const;
   double giver(long low, long high, const double* heights) const;
 
   /// (A v)_i, faces in the order West, East, South, North
@@ -175,7 +163,12 @@ private:
     return sum;
   }
 
-  double* surfaceScratch() { return &scratch_[threadId() * types_]; }
+  void recur(const double* b1, double* b2, double a, double own,
+             double scale) const;
+  template <bool South, bool North>
+  void recurRow(int iy, const double* b1, double* b2, double a, double own,
+                double scale) const;
+  void moveNode(long i, int ix, int iy, double dt, const double* out);
 
   Grid& top_;
   Strata& strata_;
@@ -189,7 +182,8 @@ private:
   const double area_;     // dx^2
   const bool parallel_;
   double rho_ = 0.0;
-  double middleHeight_ = 0.0;
+  double middleHeight_ = 0.0;     // m
+  bool sameFaces_ = false;
 
   std::vector<double> d_;         // classes * nodes, of the last evaluate
   std::vector<double> node_;      // D of each node
@@ -202,11 +196,14 @@ private:
   std::vector<double> step_;      // change of the predictor, then corrector
   std::vector<double> middleMemory_;
   Grid middle_;                   // (h0 + h_p) / 2, in middleMemory_
-  std::vector<int> order_;
-  std::vector<double> load_;      // types * nodes: load that leaves a node
+  std::vector<unsigned char> feeders_;  // nodes that still have to feed it
+  std::vector<int> ready_;        // stack of nodes that all feeders have fed
+  // types * nodes. While the grains move: the load that leaves a node.
+  // Before that: A_t / L of the bed at the start of the increment.
+  std::vector<double> load_;
+  std::vector<double> bare_;      // 1 - H / L at the same time
   std::vector<double> rowValue_;  // a maximum of each row
   std::vector<long> rowNode_;
-  std::vector<double> scratch_;   // types for each thread
   std::vector<double> mobility_;  // types
   PhiSeries series_;
 };
@@ -221,27 +218,46 @@ Solver::Solver(Grid& top, Strata& strata, const DiffusivityAt& diffusivity,
     parallel_(nodes_ >= kParallelNodes && strata.ny() > 1),
     d_(nodes_ * classes_), node_(nodes_), east_(nodes_), north_(nodes_),
     first_(nodes_), second_(nodes_), step_(nodes_), middleMemory_(nodes_),
-    middle_(middleMemory_.data(), nx_, ny_, false, true), order_(nodes_),
-    load_(nodes_ * types_), rowValue_(ny_), rowNode_(ny_),
-    scratch_(static_cast<long>(threadCount()) * types_), mobility_(types_) {
+    middle_(middleMemory_.data(), nx_, ny_, false, true), feeders_(nodes_),
+    ready_(nodes_), load_(nodes_ * types_), bare_(nodes_), rowValue_(ny_),
+    rowNode_(ny_), mobility_(types_) {
   hbar_ = first_.data();
   spare_ = second_.data();
 }
 
+/// The bed does not change during the attempts of an increment, so its
+/// fractions are read once. The surface fractions are grains * cover + rock *
+/// bare, so the grain part of type t is A_t / L = fraction - rock * bare.
+void Solver::readBed() {
+  forRows(ny_, parallel_, [&](int iy) {
+    const long row = static_cast<long>(iy) * nx_;
+    for (long i = row; i < row + nx_; ++i) {
+      double* grains = &load_[i * types_];
+      strata_.surface(i, grains);
+      const double* rock = strata_.rock(i);
+      const double bare = 1.0 - strata_.cover(i);
+      for (int t = 0; t < types_; ++t) grains[t] -= rock[t] * bare;
+      bare_[i] = bare;
+    }
+  });
+  const double* h = top_.memptr();
+  const auto bounds = std::minmax_element(h, h + nodes_);
+  middleHeight_ = *bounds.first + (*bounds.second - *bounds.first) / 2.0;
+}
+
 /// D = sum_k D_k A_k / L + D_R (1 - H / L), 1 / D_R = sum_k b_k / D_k
-/// (section 4.2). The surface fractions are grains * cover + rock * bare,
-/// so the grain part of type t is A_t / L = fraction - rock * bare.
-double Solver::nodeDiffusivity(long node, const double* d,
-                               double* surface) const {
-  strata_.surface(node, surface);
-  const double* rock = strata_.rock(node);
-  const double bare = 1.0 - strata_.cover(node);
+double Solver::nodeDiffusivity(long node) const {
+  const double* d = &d_[node * classes_];
+  const double* grains = &load_[node * types_];
   double total = 0.0;
-  for (int t = 0; t < types_; ++t) {
-    const double grains = surface[t] - rock[t] * bare;
-    if (grains > 0.0) total += d[t / sources_] * grains;
+  for (int k = 0, t = 0; k < classes_; ++k) {
+    for (int s = 0; s < sources_; ++s, ++t) {
+      if (grains[t] > 0.0) total += d[k] * grains[t];
+    }
   }
+  const double bare = bare_[node];
   if (!(bare > 0.0)) return total;
+  const double* rock = strata_.rock(node);
   double slowness = 0.0;  // 1 / D_R
   for (int t = 0; t < types_; ++t) {
     if (!(rock[t] > 0.0)) continue;
@@ -270,20 +286,24 @@ bool Solver::evaluate(double time, const Grid& heights, std::string& error) {
     }
   }
   forRows(ny_, parallel_, [&](int iy) {
-    double* surface = surfaceScratch();
-    for (int ix = 0; ix < nx_; ++ix) {
-      const long i = ix + static_cast<long>(iy) * nx_;
-      node_[i] = nodeDiffusivity(i, &d_[i * classes_], surface);
-    }
+    const long row = static_cast<long>(iy) * nx_;
+    for (long i = row; i < row + nx_; ++i) node_[i] = nodeDiffusivity(i);
   });
   const double* h = heights.memptr();
   forRows(ny_, parallel_, [&](int iy) {
+    bool same = true;
     for (int ix = 0; ix < nx_; ++ix) {
       const long i = ix + static_cast<long>(iy) * nx_;
-      east_[i] = ix + 1 < nx_ ? giver(i, i + 1, h) / area_ : 0.0;
-      north_[i] = iy + 1 < ny_ ? giver(i, i + nx_, h) / area_ : 0.0;
+      const double east = ix + 1 < nx_ ? giver(i, i + 1, h) / area_ : 0.0;
+      const double north = iy + 1 < ny_ ? giver(i, i + nx_, h) / area_ : 0.0;
+      same = same && east == east_[i] && north == north_[i];
+      east_[i] = east;
+      north_[i] = north;
     }
+    rowNode_[iy] = same ? 1 : 0;
   });
+  sameFaces_ = true;
+  for (int iy = 0; iy < ny_; ++iy) sameFaces_ = sameFaces_ && rowNode_[iy];
   forRows(ny_, parallel_, [&](int iy) {
     double most = 0.0;
     for (int ix = 0; ix < nx_; ++ix) {
@@ -302,6 +322,57 @@ bool Solver::evaluate(double time, const Grid& heights, std::string& error) {
   return true;
 }
 
+/// b2 = a u + own b1 + scale A b1 - b2, one step of the recurrence
+void Solver::recur(const double* b1, double* b2, double a, double own,
+                   double scale) const {
+  forRows(ny_, parallel_, [&](int iy) {
+    const bool south = iy > 0;
+    const bool north = iy + 1 < ny_;
+    if (south && north) {
+      recurRow<true, true>(iy, b1, b2, a, own, scale);
+    } else if (south) {
+      recurRow<true, false>(iy, b1, b2, a, own, scale);
+    } else if (north) {
+      recurRow<false, true>(iy, b1, b2, a, own, scale);
+    } else {
+      recurRow<false, false>(iy, b1, b2, a, own, scale);
+    }
+  });
+}
+
+/// One row of `recur`. The loop over the inner nodes has no conditions, so
+/// that the compiler can work on several nodes at once. It does the same
+/// operations as `laplace` in the same order.
+template <bool South, bool North>
+void Solver::recurRow(int iy, const double* b1, double* b2, double a,
+                      double own, double scale) const {
+  const long row = static_cast<long>(iy) * nx_;
+  const double m = middleHeight_;
+  const double* h = top_.memptr() + row;
+  const double* v = b1 + row;
+  double* b = b2 + row;
+  const double* east = &east_[row];
+  const double* north = &north_[row];
+  const double* southern = South ? north - nx_ : nullptr;
+  const double* below = South ? v - nx_ : nullptr;
+  const double* above = North ? v + nx_ : nullptr;
+  const auto edge = [&](int ix) {
+    b[ix] = a * (h[ix] - m) + own * v[ix] +
+            scale * laplace(b1, row + ix, ix, iy) - b[ix];
+  };
+  edge(0);
+  for (int ix = 1; ix < nx_ - 1; ++ix) {
+    const double vi = v[ix];
+    double sum = 0.0;
+    sum += east[ix - 1] * (v[ix - 1] - vi);
+    sum += east[ix] * (v[ix + 1] - vi);
+    if (South) sum += southern[ix] * (below[ix] - vi);
+    if (North) sum += north[ix] * (above[ix] - vi);
+    b[ix] = a * (h[ix] - m) + own * vi + scale * sum - b[ix];
+  }
+  if (nx_ > 1) edge(nx_ - 1);
+}
+
 bool Solver::integrate(double beta, std::string& error) {
   if (!series_.fit(beta)) {
     error = "the series of the time integration does not converge for "
@@ -311,8 +382,6 @@ bool Solver::integrate(double beta, std::string& error) {
   const double* a = series_.coefficients();
   const int last = series_.terms() - 1;
   const double* h = top_.memptr();
-  const auto bounds = std::minmax_element(h, h + nodes_);
-  middleHeight_ = *bounds.first + (*bounds.second - *bounds.first) / 2.0;
   const double m = middleHeight_;
 
   double* b1 = first_.data();   // b_(k+1)
@@ -336,23 +405,10 @@ bool Solver::integrate(double beta, std::string& error) {
   std::fill(b1, b1 + nodes_, 0.0);
   std::fill(b2, b2 + nodes_, 0.0);
   for (int k = last; k >= 1; --k) {
-    const double ak = a[k];
-    forRows(ny_, parallel_, [&](int iy) {
-      for (int ix = 0; ix < nx_; ++ix) {
-        const long i = ix + static_cast<long>(iy) * nx_;
-        b2[i] = ak * (h[i] - m) + 2.0 * b1[i] + twice * laplace(b1, i, ix, iy)
-                - b2[i];
-      }
-    });
+    recur(b1, b2, a[k], 2.0, twice);
     std::swap(b1, b2);
   }
-  forRows(ny_, parallel_, [&](int iy) {
-    for (int ix = 0; ix < nx_; ++ix) {
-      const long i = ix + static_cast<long>(iy) * nx_;
-      b2[i] = a[0] * (h[i] - m) + b1[i] + scale * laplace(b1, i, ix, iy)
-              - b2[i];
-    }
-  });
+  recur(b1, b2, a[0], 1.0, scale);
   hbar_ = b2;
   spare_ = b1;
   return true;
@@ -409,78 +465,92 @@ void Solver::move(double dt) {
       const long i = ix + static_cast<long>(iy) * nx_;
       const double hi = hbar[i];
       double sum = 0.0;
-      if (ix > 0) {
-        const double f = (east_[i - 1] * dt) * (hi - hbar[i - 1]);
+      int feeders = 0;
+      const auto add = [&](long j, double w) {
+        const double f = (w * dt) * (hi - hbar[j]);
         if (f > 0.0) sum += f;
-      }
-      if (ix + 1 < nx_) {
-        const double f = (east_[i] * dt) * (hi - hbar[i + 1]);
-        if (f > 0.0) sum += f;
-      }
-      if (iy > 0) {
-        const double f = (north_[i - nx_] * dt) * (hi - hbar[i - nx_]);
-        if (f > 0.0) sum += f;
-      }
-      if (iy + 1 < ny_) {
-        const double f = (north_[i] * dt) * (hi - hbar[i + nx_]);
-        if (f > 0.0) sum += f;
-      }
+        if (f < 0.0) ++feeders;
+      };
+      if (ix > 0) add(i - 1, east_[i - 1]);
+      if (ix + 1 < nx_) add(i + 1, east_[i]);
+      if (iy > 0) add(i - nx_, north_[i - nx_]);
+      if (iy + 1 < ny_) add(i + nx_, north_[i]);
       out[i] = sum;
+      feeders_[i] = static_cast<unsigned char>(feeders);
     }
   });
 
-  // From the highest to the lowest Hbar, ties by node: a face carries from
-  // the higher to the lower Hbar, so all feeders of a node come before it
-  std::iota(order_.begin(), order_.end(), 0);
-  std::sort(order_.begin(), order_.end(), [hbar](int a, int b) {
-    return hbar[a] > hbar[b] || (hbar[a] == hbar[b] && a < b);
-  });
-
-  double* top = top_.memptr();
-  double* mobility = mobility_.data();
-  for (const int node : order_) {
-    const long i = node;
-    const int ix = static_cast<int>(i % nx_);
-    const int iy = static_cast<int>(i / nx_);
-    double* load = &load_[i * types_];
-    std::fill(load, load + types_, 0.0);
-
-    // The load that leaves a feeder is shared out in proportion to its
-    // outflows. The flow of a face is the same expression as in `out`.
-    const double hi = hbar[i];
-    const auto take = [&](long j, double w) {
-      const double flow = (w * dt) * (hbar[j] - hi);
-      if (!(flow > 0.0)) return;
-      const double share = flow / out[j];
-      const double* from = &load_[j * types_];
-      for (int t = 0; t < types_; ++t) load[t] += from[t] * share;
-    };
-    if (ix > 0) take(i - 1, east_[i - 1]);
-    if (ix + 1 < nx_) take(i + 1, east_[i]);
-    if (iy > 0) take(i - nx_, north_[i - nx_]);
-    if (iy + 1 < ny_) take(i + nx_, north_[i]);
-
-    // Mobility: D_k of the node over its largest D_k
-    const double* d = &d_[i * classes_];
-    const double fastest = *std::max_element(d, d + classes_);
-    for (int t = 0; t < types_; ++t) {
-      mobility[t] = fastest > 0.0 ? d[t / sources_] / fastest : 0.0;
+  // A node depends on nothing but the nodes that feed it. So every order
+  // with the feeders first gives the same bytes as the order of falling
+  // Hbar, and no sorting is needed: a node is ready when the last of its
+  // feeders is done. A face carries from the higher to the lower Hbar, so
+  // the faces form no ring and all nodes have their turn.
+  for (long start = 0; start < nodes_; ++start) {
+    if (feeders_[start] != 0) continue;  // still waits, or is done
+    ready_[0] = static_cast<int>(start);
+    long count = 1;
+    while (count > 0) {
+      const long i = ready_[--count];
+      const int ix = static_cast<int>(i % nx_);
+      const int iy = static_cast<int>(i / nx_);
+      moveNode(i, ix, iy, dt, out);
+      feeders_[i] = kDone;
+      const double hi = hbar[i];
+      const auto feed = [&](long j, double w) {
+        if (!((w * dt) * (hi - hbar[j]) > 0.0)) return;
+        if (--feeders_[j] == 0) ready_[count++] = static_cast<int>(j);
+      };
+      if (iy + 1 < ny_) feed(i + nx_, north_[i]);
+      if (iy > 0) feed(i - nx_, north_[i - nx_]);
+      if (ix + 1 < nx_) feed(i + 1, east_[i]);
+      if (ix > 0) feed(i - 1, east_[i - 1]);
     }
-
-    const double dz = step_[i];
-    const BedChange made = strata_.exchangeTo(i, load, dz, mobility, true);
-    double moved = made.dz;
-    if (made.dz - dz > kShortfall) {
-      moved += strata_.cut(i, made.dz - dz, true, load).dz;
-    }
-    // A node without outflow keeps what the rounding of the exchange left
-    // in the load, so that no volume is lost
-    if (!(out[i] > 0.0)) {
-      moved += strata_.settle(i, load);
-      std::fill(load, load + types_, 0.0);
-    }
-    top[i] += moved;
   }
+}
+
+/// Moves the grains of node i, whose feeders are done
+void Solver::moveNode(long i, int ix, int iy, double dt, const double* out) {
+  const double* hbar = hbar_;
+  double* load = &load_[i * types_];
+  std::fill(load, load + types_, 0.0);
+
+  // The load that leaves a feeder is shared out in proportion to its
+  // outflows. The flow of a face is the same expression as in `out`.
+  const double hi = hbar[i];
+  const auto take = [&](long j, double w) {
+    const double flow = (w * dt) * (hbar[j] - hi);
+    if (!(flow > 0.0)) return;
+    const double share = flow / out[j];
+    const double* from = &load_[j * types_];
+    for (int t = 0; t < types_; ++t) load[t] += from[t] * share;
+  };
+  if (ix > 0) take(i - 1, east_[i - 1]);
+  if (ix + 1 < nx_) take(i + 1, east_[i]);
+  if (iy > 0) take(i - nx_, north_[i - nx_]);
+  if (iy + 1 < ny_) take(i + nx_, north_[i]);
+
+  // Mobility: D_k of the node over its largest D_k
+  const double* d = &d_[i * classes_];
+  double* mobility = mobility_.data();
+  const double fastest = *std::max_element(d, d + classes_);
+  for (int k = 0, t = 0; k < classes_; ++k) {
+    const double part = fastest > 0.0 ? d[k] / fastest : 0.0;
+    for (int s = 0; s < sources_; ++s) mobility[t++] = part;
+  }
+
+  const double dz = step_[i];
+  const BedChange made = strata_.exchangeTo(i, load, dz, mobility, true);
+  double moved = made.dz;
+  if (made.dz - dz > kShortfall) {
+    moved += strata_.cut(i, made.dz - dz, true, load).dz;
+  }
+  // A node without outflow keeps what the rounding of the exchange left in
+  // the load, so that no volume is lost
+  if (!(out[i] > 0.0)) {
+    moved += strata_.settle(i, load);
+    std::fill(load, load + types_, 0.0);
+  }
+  top_[i] += moved;
 }
 
 bool run(Grid& top, Strata& strata, double begin, double end,
@@ -489,13 +559,27 @@ bool run(Grid& top, Strata& strata, double begin, double end,
   Solver solver(top, strata, diffusivity, settings.cellside);
   const double tolerance = settings.height_tolerance;
   double t = begin;
-  double dt = end - begin;
+  const bool carried = settings.first_increment > 0.0;
+  double dt = carried ? settings.first_increment : end - begin;
   int attempts = 0;
   double lastError = 0.0;
   long lastNode = 0;
+  bool moved = true;  // the bed changed since it was read
   while (t < end) {
+    double due = dt;  // the length that the error allows
     bool last = dt >= end - t;
+    if (carried && !last) {
+      // One or two equal increments up to the end, instead of a short one at
+      // the end that costs as much as a long one. dt / kSafety is the length
+      // that the error allows without a margin. Farther from the end the
+      // margin stays, or many attempts would be rejected.
+      const double count = std::ceil(kSafety * ((end - t) / dt));
+      if (count <= 1.0) last = true;
+      if (count == 2.0) dt = (end - t) / 2.0;
+    }
     if (last) dt = end - t;
+    if (moved) solver.readBed();
+    moved = false;
 
     // Predictor diffusivities, with dt inside the bound of beta
     for (int shrinks = 0;; ++shrinks) {
@@ -507,6 +591,7 @@ bool run(Grid& top, Strata& strata, double begin, double end,
         return false;
       }
       dt = kBetaMargin * kMaxBeta / solver.rho();
+      due = dt;
       last = false;
     }
     if (attempts == kMaxAttempts) {
@@ -531,7 +616,8 @@ bool run(Grid& top, Strata& strata, double begin, double end,
       dt *= kBetaMargin * kMaxBeta / betaC;
       continue;
     }
-    if (!solver.integrate(betaC, error)) return false;
+    // With the faces of the predictor the corrector has the same Hbar
+    if (!solver.sameFaces() && !solver.integrate(betaC, error)) return false;
     long node = 0;
     const double e = solver.compare(dt, node);
     lastError = e;
@@ -552,12 +638,17 @@ bool run(Grid& top, Strata& strata, double begin, double end,
       continue;
     }
     solver.move(dt);
+    moved = true;
     ++report.increments;
     report.largest_beta = std::max(report.largest_beta, std::max(betaP, betaC));
     report.largest_error = std::max(report.largest_error, e);
     t = last ? end : t + dt;
     dt *= growth;
+    // An increment cut at the end of the span says little about the length
+    // that the error allows, so it does not shorten the one that was due
+    if (last) dt = std::max(dt, due);
   }
+  report.next_increment = dt;
   return true;
 }
 
@@ -575,6 +666,11 @@ bool diffuse(Grid& top, Strata& strata, double begin, double end,
   if (!(settings.height_tolerance > 0.0) ||
       !std::isfinite(settings.height_tolerance)) {
     error = "the height tolerance must be above 0";
+    return false;
+  }
+  if (!(settings.first_increment >= 0.0) ||
+      !std::isfinite(settings.first_increment)) {
+    error = "the first increment must be at least 0";
     return false;
   }
   if (!std::isfinite(begin) || !std::isfinite(end) || end < begin) {
@@ -602,7 +698,10 @@ bool diffuse(Grid& top, Strata& strata, double begin, double end,
       return false;
     }
   }
-  if (end == begin) return true;
+  if (end == begin) {
+    report.next_increment = settings.first_increment;
+    return true;
+  }
   try {
     return run(top, strata, begin, end, diffusivity, settings, report, error);
   } catch (const std::bad_alloc&) {

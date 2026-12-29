@@ -27,6 +27,10 @@ Description
     HLLC solver (Toro). The mean of two explicit stages (Heun) gives second
     order in time.
 
+    Sources, mixing and drag act for half of the increment before the
+    current moves and for half of it after that, in the opposite order. This
+    symmetric splitting (Strang 1968) keeps the second order.
+
     The weight of a layer depends on its concentration, so the pressure is
     G h^2 / 2 with G = kGrainWeight * C, and G differs between the sides. The
     solver therefore takes the middle wave as a wave with equal pressure and
@@ -38,6 +42,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "processes/turbidity_flow.h"
+#include "core/row_loop.h"
 #include "processes/turbidity_laws.h"
 
 #include <algorithm>
@@ -52,9 +57,13 @@ namespace stdsa {
 
 namespace {
 
-// Part of a cell that the fastest wave crosses in one increment. A cell with
-// limited slopes in two directions keeps its thickness above 0 up to 1/4;
-// 0.225 leaves 10 % for waves that become faster within the increment.
+// Part of a cell that the waves cross in one increment, as the mean of the
+// two directions. A cell with limited slopes gives through its two faces
+// along x at most what lies in the part 2 dt (|u| + c) / dx of it, c being
+// the speed of the waves in still water, and the same along y. So it keeps
+// its thickness above 0 as long as the two parts are together at most 1,
+// that is, up to a mean of 1/4. 0.225 leaves 10 % for waves that become
+// faster within the increment.
 const double kCourant = 0.225;
 const double kCourantLimit = 0.25;
 
@@ -74,6 +83,29 @@ const int kMostAttempts = 40;
 inline double minmod(double a, double b) {
   const double smaller = std::fabs(a) < std::fabs(b) ? a : b;
   return a * b > 0.0 ? smaller : 0.0;
+}
+
+/// Speed of the fastest wave in a cell, as the mean of x and y. `wave` is the
+/// speed of the waves in still water.
+inline double meanSpeed(double u, double v, double wave) {
+  return 0.5 * (std::fabs(u) + std::fabs(v)) + wave;
+}
+
+/// The largest of `start` and the values first..last. Values that are not
+/// numbers are passed over. Four values at once are compared, because the
+/// compiler may not reorder the comparisons itself.
+double largest(double start, const double* values, int first, int last) {
+  const int kLanes = 4;
+  double most[kLanes] = {start, start, start, start};
+  int i = first;
+  for (; i + kLanes <= last + 1; i += kLanes) {
+    for (int lane = 0; lane < kLanes; ++lane) {
+      const double value = values[i + lane];
+      most[lane] = value > most[lane] ? value : most[lane];
+    }
+  }
+  for (; i <= last; ++i) most[0] = values[i] > most[0] ? values[i] : most[0];
+  return std::max(std::max(most[0], most[1]), std::max(most[2], most[3]));
 }
 
 } // namespace
@@ -96,7 +128,7 @@ struct TurbidityFlow::Work {
   std::vector<double> sums;         // three rows for totals of a class
 
   int index;                        // number of the block of rows
-  double lowest = 0.0;              // lowest value computed in a stage
+  bool overdrawn = false;           // a cell gave more than it had
 
   Work(int cells, int n, int i)
     : stride(cells), types(n), values(C + n),
@@ -158,6 +190,7 @@ void TurbidityFlow::Work::solve(int first, int last, int low, int lowShift,
   double* __restrict forHigh = flow(row, HIGH);
   double* __restrict along = flow(row, ALONG);
 
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
     // Both sides above the higher floor
     const double z = zl[i] > zr[i] ? zl[i] : zr[i];
@@ -232,6 +265,7 @@ void TurbidityFlow::Work::solve(int first, int last, int low, int lowShift,
     const double* __restrict cl = end(low, 1, C + k) + lowShift;
     const double* __restrict cr = end(high, 0, C + k) + highShift;
     double* __restrict out = flow(row, GRAIN + k);
+    ROW_LOOP
     for (int i = first; i <= last; ++i) {
       out[i] = mass[i] * (mass[i] >= 0.0 ? cl[i] : cr[i]);
     }
@@ -247,7 +281,7 @@ TurbidityFlow::TurbidityFlow(int nx, int ny, int types, double cellside,
     drag_(drag), floor_(size_), wall_(size_), rowHasWall_(ny + 2),
     u_(size_), v_(size_), c_(size_ * types), leftRow_((ny + 2) * types),
     leftNow_((ny + 2) * types), goalFirst_(ny + 2, 1), goalLast_(ny + 2, 0) {
-  for (State* state : {&now_, &middle_, &next_}) {
+  for (State* state : {&now_, &start_, &middle_, &next_}) {
     state->h.resize(size_);
     state->mx.resize(size_);
     state->my.resize(size_);
@@ -305,7 +339,7 @@ void TurbidityFlow::shareRows(const std::vector<int>& first,
 
 void TurbidityFlow::setFloor(const Grid& top, double sea_level) {
   sea_ = sea_level;
-  for (State* state : {&now_, &middle_, &next_}) {
+  for (State* state : {&now_, &start_, &middle_, &next_}) {
     for (int row = 0; row < ny_ + 2; ++row) clearOutside(*state, row, 1, 0);
   }
   std::fill(leftRow_.begin(), leftRow_.end(), 0.0);
@@ -380,11 +414,11 @@ long TurbidityFlow::activeCells() const {
 // Velocities ----------------------------------------------------------------
 
 /// Velocities and concentrations of one row. Raises `fastest` to the largest
-/// speed of a wave along x or y and `densest` to the largest concentration.
-/// `total` is a row for work.
-void TurbidityFlow::velocitiesOfRow(const State& state, int row,
-                                    double* total, double& fastest,
-                                    double& densest, bool& broken) {
+/// `meanSpeed` and `densest` to the largest concentration.
+/// `work` gives two rows for work.
+void TurbidityFlow::velocitiesOfRow(const State& state, int row, Work& work,
+                                    double& fastest, double& densest,
+                                    bool& broken) {
   const long start = static_cast<long>(row) * stride_;
   const int first = state.first[row];
   const int last = state.last[row];
@@ -393,7 +427,9 @@ void TurbidityFlow::velocitiesOfRow(const State& state, int row,
   const double* __restrict my = &state.my[start];
   double* __restrict u = &u_[start];
   double* __restrict v = &v_[start];
-  double* __restrict sum = total;
+  double* __restrict sum = work.push(0);
+  double* __restrict speed = work.push(1);
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
     const bool wet = h[i] >= kDry;
     const double divisor = wet ? h[i] : 1.0;
@@ -404,40 +440,34 @@ void TurbidityFlow::velocitiesOfRow(const State& state, int row,
   for (int k = 0; k < types_; ++k) {
     const double* __restrict s = &state.s[start + k * size_];
     double* __restrict c = &c_[start + k * size_];
+    ROW_LOOP
     for (int i = first; i <= last; ++i) {
       const bool wet = h[i] >= kDry;
       c[i] = wet ? s[i] / (wet ? h[i] : 1.0) : 0.0;
       sum[i] += c[i];
     }
   }
-  double speed = fastest;
-  double dense = densest;
   int bad = 0;
   for (int i = first; i <= last; ++i) {
-    const double x = std::fabs(u[i]);
-    const double y = std::fabs(v[i]);
-    const double here =
-      (x > y ? x : y) + std::sqrt(kGrainWeight * sum[i] * h[i]);
-    speed = here > speed ? here : speed;
-    dense = sum[i] > dense ? sum[i] : dense;
+    speed[i] = meanSpeed(u[i], v[i], std::sqrt(kGrainWeight * sum[i] * h[i]));
     // False for a value that is not a number, too
-    bad |= !(here <= std::numeric_limits<double>::max());
+    bad |= !(speed[i] <= std::numeric_limits<double>::max());
   }
-  fastest = speed;
-  densest = dense;
+  fastest = largest(fastest, speed, first, last);
+  densest = largest(densest, sum, first, last);
   broken = broken || bad != 0;
 }
 
-/// Velocities of all cells. Returns the largest speed of a wave, or a value
-/// that is not a number if some cell has none.
+/// Velocities of all cells. Returns the largest `meanSpeed`, or a value that
+/// is not a number if some cell has none.
 double TurbidityFlow::findVelocities(State& state) {
   struct Result { double fastest = 0.0, densest = 0.0; bool broken = false; };
   std::vector<Result> results(work_.size());
   shareRows(state.first, state.last, [&](int begin, int end, Work& work) {
     Result result;
     for (int row = begin; row < end; ++row) {
-      velocitiesOfRow(state, row, work.push(0), result.fastest,
-                      result.densest, result.broken);
+      velocitiesOfRow(state, row, work, result.fastest, result.densest,
+                      result.broken);
     }
     results[work.index] = result;
   });
@@ -511,6 +541,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
   double* __restrict g1 = work.end(slot, 1, Work::G);
   double* __restrict push = work.push(slot);
 
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
     const double hm = h[i - step], hc = h[i], hp = h[i + step];
     const bool wet = hc >= kDry;
@@ -548,6 +579,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
       const double* __restrict c = &c_[start + k * size_];
       double* __restrict c0 = work.end(slot, 0, Work::C + k);
       double* __restrict c1 = work.end(slot, 1, Work::C + k);
+      ROW_LOOP
       for (int i = first; i <= last; ++i) {
         const double dc =
           push[i] * minmod(c[i] - c[i - step], c[i + step] - c[i]);
@@ -571,6 +603,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
       std::fill(above + first, above + last + 1, 0.0);
       for (int origin = k; origin < k + origins_; ++origin) {
         const double* __restrict c = &c_[start + origin * size_];
+        ROW_LOOP
         for (int i = first; i <= last; ++i) {
           below[i] += c[i - step];
           here[i] += c[i];
@@ -579,6 +612,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
       }
       // From here on `below` and `above` are the ends of the class, over its
       // mean
+      ROW_LOOP
       for (int i = first; i <= last; ++i) {
         const double dc =
           push[i] * minmod(here[i] - below[i], above[i] - here[i]);
@@ -594,6 +628,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
         const double* __restrict c = &c_[start + origin * size_];
         double* __restrict c0 = work.end(slot, 0, Work::C + origin);
         double* __restrict c1 = work.end(slot, 1, Work::C + origin);
+        ROW_LOOP
         for (int i = first; i <= last; ++i) {
           c0[i] = c[i] * below[i];
           c1[i] = c[i] * above[i];
@@ -601,6 +636,7 @@ void TurbidityFlow::rebuild(const State& from, int row, int direction,
       }
     }
   }
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
     g0[i] *= kGrainWeight;
     g1[i] *= kGrainWeight;
@@ -696,6 +732,7 @@ void TurbidityFlow::moveRow(const State& from, const State* base, State& to,
     const double* __restrict w = work.flow(x, xHigh) - 1;
     const double* __restrict n = work.flow(north, yLow);
     const double* __restrict s = work.flow(south, yHigh);
+    ROW_LOOP
     for (int i = first; i <= last; ++i) {
       const double change = (w[i] - e[i]) + (s[i] - n[i]);
       a[i] = keep * o[i] + take * (b[i] + ratio * change);
@@ -720,10 +757,10 @@ void TurbidityFlow::moveRow(const State& from, const State* base, State& to,
   double* __restrict mx = &to.mx[start];
   double* __restrict my = &to.my[start];
   const double factor = take * ratio;
-  double lowest = work.lowest;
+  int overdrawn = 0;
   for (int i = first; i <= last; ++i) {
     const bool wet = h[i] >= kDry;
-    lowest = h[i] < lowest ? h[i] : lowest;
+    overdrawn |= h[i] < -kRounding;
     mx[i] = wet ? mx[i] + factor * pushX[i] : 0.0;
     my[i] = wet ? my[i] + factor * pushY[i] : 0.0;
     h[i] = h[i] > 0.0 ? h[i] : 0.0;
@@ -731,11 +768,11 @@ void TurbidityFlow::moveRow(const State& from, const State* base, State& to,
   for (int k = 0; k < types_; ++k) {
     double* __restrict s = &to.s[start + k * size_];
     for (int i = first; i <= last; ++i) {
-      lowest = s[i] < lowest ? s[i] : lowest;
+      overdrawn |= s[i] < -kRounding;
       s[i] = s[i] > 0.0 ? s[i] : 0.0;
     }
   }
-  work.lowest = lowest;
+  work.overdrawn = work.overdrawn || overdrawn != 0;
 
   // Grains over the edges, for the volumes
   double* left = &leftNow_[row * types_];
@@ -789,7 +826,7 @@ bool TurbidityFlow::stage(const State& from, const State* base, State& to,
       last = std::max(last, goalLast_[row]);
     }
   };
-  for (auto& work : work_) work->lowest = 0.0;
+  for (auto& work : work_) work->overdrawn = false;
   shareRows(goalFirst_, goalLast_, [&](int begin, int end, Work& work) {
     int faces = -1;  // the last faces that are ready
     const auto rebuildRow = [&](int row) {
@@ -821,16 +858,15 @@ bool TurbidityFlow::stage(const State& from, const State* base, State& to,
       trim(to, row);
     }
   });
-  double lowest = 0.0;
-  for (const auto& work : work_) lowest = std::min(lowest, work->lowest);
-  return lowest >= -kRounding;
+  return std::none_of(work_.begin(), work_.end(),
+                      [](const auto& work) { return work->overdrawn; });
 }
 
 // Sources, mixing and drag ---------------------------------------------------
 
-void TurbidityFlow::finishRow(State& state, int row, double dt,
-                              const std::vector<FlowSource>& sources) {
-  const long start = static_cast<long>(row) * stride_;
+/// Adds what the sources give during dt to a row
+void TurbidityFlow::feedRow(State& state, int row, double dt,
+                            const std::vector<FlowSource>& sources) const {
   for (const FlowSource& source : sources) {
     for (const Node& cell : source.cells) {
       if (cell.y + 1 != row) continue;
@@ -845,30 +881,46 @@ void TurbidityFlow::finishRow(State& state, int row, double dt,
       widen(state, row, cell.x + 1, cell.x + 1);
     }
   }
+}
+
+/// Mixes clear water into a row during dt
+void TurbidityFlow::mixRow(State& state, int row, double dt) {
+  if (!mixing_) return;
+  const long start = static_cast<long>(row) * stride_;
   const int first = state.first[row];
   const int last = state.last[row];
   double* __restrict h = &state.h[start];
-  double* __restrict mx = &state.mx[start];
-  double* __restrict my = &state.my[start];
+  const double* __restrict mx = &state.mx[start];
+  const double* __restrict my = &state.my[start];
   const double* __restrict z = &floor_[start];
   double* __restrict sum = &u_[start];  // free until the next stage
-  if (mixing_) {
-    for (int i = first; i <= last; ++i) sum[i] = 0.0;
-    for (int k = 0; k < types_; ++k) {
-      const double* __restrict s = &state.s[start + k * size_];
-      for (int i = first; i <= last; ++i) sum[i] += s[i];
-    }
-    for (int i = first; i <= last; ++i) {
-      const double discharge = std::sqrt(mx[i] * mx[i] + my[i] * my[i]);
-      const double mixed =
-        mixedThickness(h[i], discharge, kGrainWeight * sum[i], dt);
-      // The current cannot become thicker than the water by mixing
-      const double water = sea_ - z[i];
-      const double most = mixed < water ? mixed : water;
-      h[i] = h[i] >= kDry && most > h[i] ? most : h[i];
-    }
+  for (int i = first; i <= last; ++i) sum[i] = 0.0;
+  for (int k = 0; k < types_; ++k) {
+    const double* __restrict s = &state.s[start + k * size_];
+    ROW_LOOP
+    for (int i = first; i <= last; ++i) sum[i] += s[i];
   }
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
+    const double discharge = std::sqrt(mx[i] * mx[i] + my[i] * my[i]);
+    const double mixed =
+      mixedThickness(h[i], discharge, kGrainWeight * sum[i], dt);
+    // The current cannot become thicker than the water by mixing
+    const double water = sea_ - z[i];
+    const double most = mixed < water ? mixed : water;
+    h[i] = h[i] >= kDry && most > h[i] ? most : h[i];
+  }
+}
+
+/// Slows a row by drag during dt. This solves dq/dt = -drag q^2 / h^2 for the
+/// discharge q exactly.
+void TurbidityFlow::slowRow(State& state, int row, double dt) const {
+  const long start = static_cast<long>(row) * stride_;
+  const double* __restrict h = &state.h[start];
+  double* __restrict mx = &state.mx[start];
+  double* __restrict my = &state.my[start];
+  ROW_LOOP
+  for (int i = state.first[row]; i <= state.last[row]; ++i) {
     const bool wet = h[i] >= kDry;
     const double thickness = wet ? h[i] : 1.0;
     const double discharge = std::sqrt(mx[i] * mx[i] + my[i] * my[i]);
@@ -877,9 +929,20 @@ void TurbidityFlow::finishRow(State& state, int row, double dt,
     mx[i] = wet ? mx[i] * slowed : 0.0;
     my[i] = wet ? my[i] * slowed : 0.0;
   }
+}
+
+/// Raises the greatest speeds and thicknesses to those of a row
+void TurbidityFlow::recordRow(const State& state, int row) {
+  const int first = state.first[row];
+  const int last = state.last[row];
   if (!fastest_ || !thickest_ || first > last) return;
+  const long start = static_cast<long>(row) * stride_;
+  const double* __restrict h = &state.h[start];
+  const double* __restrict mx = &state.mx[start];
+  const double* __restrict my = &state.my[start];
   double* __restrict fastest = fastest_->colptr(row - 1);
   double* __restrict thickest = thickest_->colptr(row - 1);
+  ROW_LOOP
   for (int i = first; i <= last; ++i) {
     const bool wet = h[i] >= kDry;
     const double here =
@@ -890,13 +953,53 @@ void TurbidityFlow::finishRow(State& state, int row, double dt,
   }
 }
 
+/// Sets `start_` to the current after drag, mixing and sources during dt
+void TurbidityFlow::beginIncrement(double dt,
+                                   const std::vector<FlowSource>& sources) {
+  shareRows(now_.first, now_.last, [&](int begin, int end, Work&) {
+    for (int row = begin; row < end; ++row) {
+      const int first = now_.first[row];
+      const int last = now_.last[row];
+      clearOutside(start_, row, first, last);
+      const auto copy = [&](const std::vector<double>& from,
+                            std::vector<double>& to, long shift) {
+        if (first > last) return;
+        const double* values = &from[row * static_cast<long>(stride_) + shift];
+        std::copy(values + first, values + last + 1,
+                  &to[row * static_cast<long>(stride_) + shift + first]);
+      };
+      copy(now_.h, start_.h, 0);
+      copy(now_.mx, start_.mx, 0);
+      copy(now_.my, start_.my, 0);
+      for (int k = 0; k < types_; ++k) copy(now_.s, start_.s, k * size_);
+      slowRow(start_, row, dt);
+      mixRow(start_, row, dt);
+      feedRow(start_, row, dt, sources);
+    }
+  });
+}
+
+/// Sources, mixing and drag during dt, after the current has moved
+void TurbidityFlow::endIncrement(double dt,
+                                 const std::vector<FlowSource>& sources) {
+  // The rows of the sources may be empty so far
+  shareRows(now_.first, now_.last, [&](int begin, int end, Work&) {
+    for (int row = begin; row < end; ++row) {
+      feedRow(now_, row, dt, sources);
+      mixRow(now_, row, dt);
+      slowRow(now_, row, dt);
+      recordRow(now_, row);
+    }
+  });
+}
+
 double TurbidityFlow::advance(double longest,
                               const std::vector<FlowSource>& sources) {
+  // Drag slows the waves and mixing leaves them as they are, so the speeds
+  // before the first half of both give a safe increment
   double fastest = findVelocities(now_);
   for (const FlowSource& source : sources) {
-    const double speed =
-      std::sqrt(source.u * source.u + source.v * source.v);
-    fastest = std::max(fastest, speed + source.wave);
+    fastest = std::max(fastest, meanSpeed(source.u, source.v, source.wave));
   }
   if (!std::isfinite(fastest)) return -1.0;
   double dt = longest;
@@ -906,12 +1009,13 @@ double TurbidityFlow::advance(double longest,
   for (int attempt = 0;; ++attempt) {
     if (attempt == kMostAttempts) return -1.0;
     std::fill(leftNow_.begin(), leftNow_.end(), 0.0);
-    if (attempt > 0) findVelocities(now_);
-    if (stage(now_, nullptr, middle_, dt)) {
+    beginIncrement(dt / 2.0, sources);
+    if (!std::isfinite(findVelocities(start_))) return -1.0;
+    if (stage(start_, nullptr, middle_, dt)) {
       const double later = findVelocities(middle_);
       if (!std::isfinite(later)) return -1.0;
       if (later * dt <= kCourantLimit * cellside_ &&
-          stage(middle_, &now_, next_, dt)) {
+          stage(middle_, &start_, next_, dt)) {
         break;
       }
     }
@@ -921,12 +1025,7 @@ double TurbidityFlow::advance(double longest,
     leftRow_[i] += leftNow_[i];
   }
   std::swap(now_, next_);
-  // The rows of the sources may be empty so far
-  shareRows(now_.first, now_.last, [&](int begin, int end, Work&) {
-    for (int row = begin; row < end; ++row) {
-      finishRow(now_, row, dt, sources);
-    }
-  });
+  endIncrement(dt / 2.0, sources);
   return dt;
 }
 

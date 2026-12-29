@@ -22,6 +22,7 @@ Description
 
 #include "processes/turbidity_laws.h"
 #include "core/detmath.h"
+#include "core/row_loop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -162,7 +163,8 @@ SourceState sourceState(double concentration, double discharge, double fall,
   return state;
 }
 
-MixtureLaws::MixtureLaws(const Setup& setup) : setup_(setup) {
+MixtureLaws::MixtureLaws(const Setup& setup)
+  : setup_(setup), root_(std::sqrt(setup.drag)) {
   for (std::size_t k = 0; k < setup.diameter.size(); ++k) {
     Type type;
     type.settling = setup.settling[k];
@@ -174,6 +176,7 @@ MixtureLaws::MixtureLaws(const Setup& setup) : setup_(setup) {
     type.carried = dm::pow(type.settling, kFloorPower);
     type.lowest = kLeastShearRatio * type.settling;
     type.solid = 1.0 - setup.porosity[k];
+    type.still = floorRatio(0.0, type.settling);
     types_.push_back(type);
   }
 }
@@ -181,69 +184,141 @@ MixtureLaws::MixtureLaws(const Setup& setup) : setup_(setup) {
 void MixtureLaws::rates(const double* share, double thickness, double speed,
                         double concentration, double dt, double* erosion,
                         double* fall) const {
-  const std::size_t n = types_.size();
-  double mud = 0.0;
-  double mean = 0.0;    // of ln d
-  double square = 0.0;
-  double total = 0.0;
-  for (std::size_t k = 0; k < n; ++k) {
+  double work[kRowWork];
+  rates({1, &thickness, &speed, &concentration}, share, dt, erosion, fall,
+        work);
+}
+
+// Each loop does one thing for all cells, without branches. So the compiler
+// can work on several cells at once, and the processor need not wait for one
+// cell to end before it begins the next.
+void MixtureLaws::rates(const Row& row, const double* share, double dt,
+                        double* erosion, double* fall, double* work) const {
+  const int n = static_cast<int>(types_.size());
+  const long cells = row.cells;
+  const double* thickness = row.thickness;
+  const double* concentration = row.concentration;
+  double* mud = work;               // share of mud
+  double* mean = work + cells;      // of ln d
+  double* square = work + 2 * cells;
+  double* total = work + 3 * cells;
+  double* median = work + 4 * cells;
+  double* grains = work + 5 * cells;  // shear velocity of the grains
+  double* common = work + 6 * cells;  // factor of Z^5 for all types
+  double* sand = work + 7 * cells;    // grains of sand per volume of the bed
+
+  std::fill(work, work + 4 * cells, 0.0);
+  for (int k = 0; k < n; ++k) {
+    const double* f = share + k * cells;
     const double x = types_[k].logDiameter;
-    total += share[k];
-    mean += share[k] * x;
-    square += share[k] * x * x;
-    if (types_[k].mud) mud += share[k];
-  }
-  if (total > 0.0) {
-    mean /= total;
-    square /= total;
-    mud /= total;
-  }
-  const double shear = std::sqrt(setup_.drag) * speed;
-  const double median = std::max(kMudDiameter, dm::exp(mean));
-  const double grains =
-    std::sqrt(grainDrag(thickness, median, setup_.drag)) * speed;
-  if (mud > kCriticalMud) {
-    const double rate =
-      firmErosion(grains, setup_.mud_strength, setup_.mud_erosion);
-    std::fill(erosion, erosion + n, rate);
-  } else {
-    // ln 2 turns the natural logarithm into the phi scale
-    const double sigma =
-      std::sqrt(std::max(0.0, square - mean * mean)) / dm::log(2.0);
-    const double common =
-      fifthPower(sortingFactor(sigma) * grains) / median;
-    double sand = 0.0;    // grains of sand per volume of the bed
-    double leaves = 0.0;  // the same per area and time
-    for (std::size_t k = 0; k < n; ++k) {
-      if (types_[k].mud) continue;
-      erosion[k] = types_[k].settling * lifted(common * types_[k].lift);
-      sand += share[k] * types_[k].solid;
-      leaves += share[k] * erosion[k];
+    ROW_LOOP
+    for (long i = 0; i < cells; ++i) {
+      total[i] += f[i];
+      mean[i] += f[i] * x;
+      square[i] += f[i] * x * x;
     }
-    // The mud goes with the sand. Only a bed without any grains has no sand
-    // here, because more mud makes it firm.
-    const double together = sand > 0.0 ? leaves / sand : 0.0;
-    for (std::size_t k = 0; k < n; ++k) {
-      if (types_[k].mud) erosion[k] = together * types_[k].solid;
+    if (!types_[k].mud) continue;
+    for (long i = 0; i < cells; ++i) mud[i] += f[i];
+  }
+  ROW_LOOP
+  for (long i = 0; i < cells; ++i) {
+    const double divisor = total[i] > 0.0 ? total[i] : 1.0;
+    mean[i] /= divisor;
+    square[i] /= divisor;
+    mud[i] /= divisor;
+  }
+  for (long i = 0; i < cells; ++i) {
+    median[i] = std::max(kMudDiameter, dm::exp(mean[i]));
+  }
+  for (long i = 0; i < cells; ++i) {
+    grains[i] =
+      std::sqrt(grainDrag(thickness[i], median[i], setup_.drag)) *
+      row.speed[i];
+  }
+
+  // The rates of a loose bed. `total` is now what leaves of the sand per
+  // area and time.
+  double* leaves = total;
+  // ln 2 turns the natural logarithm into the phi scale
+  const double phi = dm::log(2.0);
+  ROW_LOOP
+  for (long i = 0; i < cells; ++i) {
+    const double variance = square[i] - mean[i] * mean[i];
+    const double sigma = std::sqrt(variance > 0.0 ? variance : 0.0) / phi;
+    common[i] = fifthPower(sortingFactor(sigma) * grains[i]) / median[i];
+    sand[i] = 0.0;
+    leaves[i] = 0.0;
+  }
+  for (int k = 0; k < n; ++k) {
+    const Type& type = types_[k];
+    if (type.mud) continue;
+    const double* f = share + k * cells;
+    double* rate = erosion + k * cells;
+    ROW_LOOP
+    for (long i = 0; i < cells; ++i) {
+      rate[i] = type.settling * lifted(common[i] * type.lift);
+      sand[i] += f[i] * type.solid;
+      leaves[i] += f[i] * rate[i];
+    }
+  }
+  // The mud goes with the sand. Only a bed without any grains has no sand
+  // here, because more mud makes it firm.
+  double* together = common;
+  ROW_LOOP
+  for (long i = 0; i < cells; ++i) {
+    const bool any = sand[i] > 0.0;
+    together[i] = any ? leaves[i] / (any ? sand[i] : 1.0) : 0.0;
+  }
+
+  // A firm bed takes the place of a loose one where there is much mud.
+  // Then `total` becomes what leaves of all types.
+  double* firm = sand;
+  double* all = total;
+  for (long i = 0; i < cells; ++i) {
+    firm[i] = firmErosion(grains[i], setup_.mud_strength, setup_.mud_erosion);
+    all[i] = 0.0;
+  }
+  for (int k = 0; k < n; ++k) {
+    const Type& type = types_[k];
+    const double* f = share + k * cells;
+    double* rate = erosion + k * cells;
+    ROW_LOOP
+    for (long i = 0; i < cells; ++i) {
+      const double loose = type.mud ? together[i] * type.solid : rate[i];
+      rate[i] = mud[i] > kCriticalMud ? firm[i] : loose;
+      all[i] += f[i] * rate[i];
     }
   }
   // dS/dt = E (1 - S / full) with one implicit step for S
-  double all = 0.0;
-  for (std::size_t k = 0; k < n; ++k) all += share[k] * erosion[k];
-  const double full = kDenseLimit * thickness;
-  const double dilute = std::max(0.0, 1.0 - concentration / kDenseLimit) /
-                        (1.0 + dt * all / full);
-  for (std::size_t k = 0; k < n; ++k) erosion[k] *= dilute;
+  double* dilute = all;
+  ROW_LOOP
+  for (long i = 0; i < cells; ++i) {
+    const double full = kDenseLimit * thickness[i];
+    const double rest = 1.0 - concentration[i] / kDenseLimit;
+    dilute[i] = (rest > 0.0 ? rest : 0.0) / (1.0 + dt * all[i] / full);
+  }
+  for (int k = 0; k < n; ++k) {
+    double* rate = erosion + k * cells;
+    ROW_LOOP
+    for (long i = 0; i < cells; ++i) rate[i] *= dilute[i];
+  }
 
   if (!fall) return;
   // floorRatio with the power of the settling speed taken out
-  const double power = shear > 0.0 ? dm::pow(shear, -kFloorPower) : 0.0;
-  for (std::size_t k = 0; k < n; ++k) {
+  double* power = work;
+  double* shear = work + cells;
+  for (long i = 0; i < cells; ++i) {
+    shear[i] = root_ * row.speed[i];
+    power[i] = shear[i] > 0.0 ? dm::pow(shear[i], -kFloorPower) : 0.0;
+  }
+  for (int k = 0; k < n; ++k) {
     const Type& type = types_[k];
-    fall[k] = type.settling *
-              (shear > type.lowest
-                 ? 1.0 + kFloorFactor * type.carried * power
-                 : floorRatio(shear, type.settling));
+    double* out = fall + k * cells;
+    ROW_LOOP
+    for (long i = 0; i < cells; ++i) {
+      const double ratio = 1.0 + kFloorFactor * type.carried * power[i];
+      out[i] = type.settling * (shear[i] > type.lowest ? ratio : type.still);
+    }
   }
 }
 

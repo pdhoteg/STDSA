@@ -6,7 +6,7 @@
 
 **Nearest analog.** northern Gulf of Mexico salt basin (Pliocene-Pleistocene minibasins); Lower Congo Basin, Angola.
 
-**What to check.** The delta crosses the whole salt basin in 200 ka (3.3 km3, the shoreline 10 km out), and its weight drives the salt (SALT_THICKNESS) from under it toward the three thin-roofed spots, which rise as diapirs by up to 90 m (TECTONICS), while the ground elsewhere sinks by up to 52 m. The delta cannot cover the domes: they stay as round gaps in the deposit, ringed by rim synclines. The fill is thickest over the salt edge (x = 5-6 km), up to 74 m; between x = 5 and 9 km it is 39 m on average, against 26 m (and at most 29 m) without the salt.
+**What to check.** The delta crosses the whole salt basin in 200 ka (3.3 km3, the shoreline 11 km out), and its weight drives the salt (SALT_THICKNESS) from under it toward the three thin-roofed spots, which rise as diapirs by up to 90 m (TECTONICS), while the ground elsewhere sinks by up to 52 m. The delta cannot cover the domes: they stay as round gaps in the deposit, ringed by rim synclines. The fill is thickest over the salt edge (x = 5-6 km), up to 74 m; between x = 5 and 9 km it is 39 m on average, against 26 m (and at most 29 m) without the salt.
 
 Run (from the repository folder):
 

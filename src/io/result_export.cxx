@@ -53,12 +53,6 @@ std::string extensionOf(const std::string& path) {
   return lower(std::filesystem::path(path).extension().string());
 }
 
-std::string fmt(double v) {
-  char buf[40];
-  std::snprintf(buf, sizeof buf, "%.9g", v);
-  return buf;
-}
-
 /// Time or sea level (read as float): 7 significant digits
 std::string fmtF(double v) {
   char buf[40];

@@ -24,6 +24,9 @@ set(STDSA_VERSION "1.0")
 # Results must not depend on fused multiply-add
 if(NOT MSVC)
   add_compile_options(-ffp-contract=off)
+  # Loops over independent values may work on several at once (core/row_loop.h)
+  add_compile_options(-fopenmp-simd)
+  add_compile_definitions(STDSA_ROW_LOOPS)
 endif()
 
 find_path(ARMADILLO_INCLUDE_DIR armadillo
@@ -131,8 +134,8 @@ if(STDSA_UNIT_TESTS)
     add_executable(test_${part} tests/unit/test_${part}.cxx)
     target_link_libraries(test_${part} PRIVATE stdsa_core Threads::Threads)
   endforeach()
-  foreach(case cosine step extremes passive sorting rock timespace threads
-      bound)
+  foreach(case cosine step extremes passive sorting rock timespace carried guess
+      threads bound)
     add_test(NAME unit_diffusion_${case} COMMAND test_bed_diffusion ${case})
   endforeach()
   foreach(part still falling)
@@ -175,13 +178,14 @@ if(STDSA_UNIT_TESTS)
     surf_zone friction energy_budget land)
   stdsa_wave_test(wave_transport_test reef settling bailard no_building
     volumes)
-  stdsa_wave_test(longshore_current_test current_plane current_normal)
+  stdsa_wave_test(longshore_current_test current_plane current_normal
+    current_thin)
   stdsa_wave_test(wave_threads_test threads)
   stdsa_wave_test(wave_settings_test settings)
   stdsa_wave_test(wave_direction_test plane_beds plane_edges edge_mirror one_bump
     island rough_ramp shared threads speed)
   stdsa_wave_test(wave_addendum_test bump coast_current tables wave_tolerance
-    routing_uniform routing_volume routing_sources)
+    routing_uniform routing_volume routing_sources routing_opening)
   # Rivers and lakes
   stdsa_wave_test(river_channel_test sand_size gravel_size transport_law
     refusals)
@@ -238,8 +242,8 @@ if(STDSA_UNIT_TESTS)
     time_curve)
   stdsa_wave_test(shoreface_test natural_beach grain_size sorting at_rest
     reference direction volume threads)
-  stdsa_wave_test(shoreface_bed_test bed_05 bed_07 bed_20 bed_22 bed_57
-    bed_sources bed_threads)
+  stdsa_wave_test(shoreface_bed_test bed_05 bed_07 bed_20 bed_22 bed_57 bed_49
+    bed_sources bed_layers bed_threads)
   foreach(types RANGE 1 6) # Together over 1 million random operations
     add_test(NAME unit_layers_random_${types} COMMAND
       test_random ${types} 170000)
