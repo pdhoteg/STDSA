@@ -29,7 +29,6 @@ License
 #include <sstream>
 
 #include "core/number_text.h"
-#include "core/table_mobility.h"
 #include "io/result_export.h"
 #include "io/run_file.h"
 #include "io/surface_import.h"
@@ -42,6 +41,7 @@ License
 #include "model/run_loop.h"
 #include "model/run_start.h"
 #include "model/step_plan.h"
+#include "processes/flow_mobility.h"
 
 namespace stdsa {
 
@@ -380,7 +380,7 @@ bool Simulation::Course::setUpParts() {
   if (in_.provenance.on &&
       !expandMeasures(in_.provenance, measures_, error))
     faults.push_back(error);
-  in_.mobility = tableMobility(in_.sed_diameters);
+  in_.mobility = flowMobility(in_.sed_diameters);
 
   settings_.in = &in_;
   settings_.sea = in_.sea_level_curve;

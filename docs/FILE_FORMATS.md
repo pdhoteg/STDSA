@@ -92,7 +92,7 @@ and `nan` are not supported. A key given twice is an error.
 | `[[turbidity_current]]` `sources`, `event_period`, `event_duration`, `time_curve`, `drag`, `mud_strength`, `mud_erosion`, `full_duration` | turbidity currents (section 4x): `sources` (required) rows: x, y (m), width (m), water (m³/s) and sediment of each type (m³/s with pores), both during an event. `event_period` (ka) from one event to the next and `event_duration` (hours) are required. `time_curve`: factor of water and sediment vs time. `drag` (default 0.004, at least 0.001), `mud_strength` (Pa, default 1), `mud_erosion` (m/s, default 1e-7), `full_duration` (default false). The old keys `event_period` and `event_duration` of `[[channel]]` are refused |
 | `[[wave]]` `sources`, `time_curve`, `move_sediment` | waves from the open sea (section 4v): `sources` (required) rows: azimuth the waves come from (degrees clockwise from north), significant height Hs in deep water (m), peak period (s) and, optionally, the share of the time (above 0, at most 1; default 1). The shares of all rows of all groups add up to at most 1; the rest of the time is calm. `time_curve`: factor of the heights vs time. `move_sediment` (default true): the waves move each sediment type toward the profile at balance of its grain size (section 4v); false: they only give wave energy (growth, maps). The old keys `factor` and `sed_factor` are refused |
 | `[wave_currents]` `mixing` | longshore current driven by the waves, one table; needs `[[wave]]` (section 4v). `mixing`: constant M of the mixing by breaking waves, ν = M h (D_b/ρ)^(1/3) (Battjes 1975; default 0.5 after Goda 2006; 0: none). The result is a map of the current; it carries no sediment. The old keys `factor`, `sed_factor` and `max_depth` are refused |
-| `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sediment, eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
+| `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sand of 0.25 mm, and of a class with diameter d (mm) 0.25 / max(d, 0.1) times as much, as in the law of Engelund and Hansen (1967) at the same flow (0.1 mm is a chosen limit), eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length`, `grain_density` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it, and buried again it compacts further only below the greatest depth it has had. `grain_density` (kg/m3, one value or one per sediment, default 2650) gives the weight of the deposits, grains and pores full of water, for `[flexure]` and `[salt]`. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
 | `[synthetic]` `matrix_velocity`, `grain_density`, `porosity`, `decay_length`, `fluid_velocity`, `fluid_density`, `basement_velocity`, `basement_density`, `replacement_velocity`, `datum`, `frequency`, `sample_interval`, `length`, `well_step` | synthetic seismic and wells after the last step, one table (section 4n): `matrix_velocity` (m/s, one value or one per sediment; required), `grain_density` (kg/m3, default 2650), `porosity` and `decay_length` (per sediment; default those of `[compaction]`, required without it; no `decay_length`: constant porosity), `fluid_velocity` 1500 m/s and `fluid_density` 1030 kg/m3 (pore water and sea), `basement_velocity` 4500 m/s and `basement_density` 2600 kg/m3, `replacement_velocity` 2000 m/s (above sea level), `datum` (elevation of time zero, m; default the highest of the final surface and sea level), `frequency` (Ricker peak, Hz, default 30), `sample_interval` (ms, default 2, at most 65), `length` (ms; 0, the default: to the deepest basement plus the wavelet), `well_step` (m, default 0.5) |
@@ -190,7 +190,7 @@ end of each step is `SURFACE_<time>`, time in ka:
 Time curves are not extrapolated, so a forecast needs curve points for the
 future.
 A process takes the mean of its time curve over the step, so a pulse shorter
-than a step counts in full; channels take its value at the start of the step.
+than a step counts in full; rivers and lakes as well.
 
 **Import.** Instead of a `.grid` map, `[bathymetry] file` can name a file in
 world (e.g. UTM) coordinates:
@@ -410,8 +410,7 @@ tectonic uplift every step, so faults combine with `[[tectonics]]` groups.
 
 Examples: `15_halfgraben_lake` (normal fault), `16_thrustfront_wedge` (thrust
 with tectonics), `17_releasing_bend_trough` (dextral fault with a releasing
-bend), `26_relay_ramp_rift` (two overlapping faults that link, structure at
-the start of each step in two sub-steps), `28_offset_fan_belt` (dextral
+bend), `26_relay_ramp_rift` (two overlapping faults that link), `28_offset_fan_belt` (dextral
 fault moving the columns as rigid blocks), `29_listric_rollover_delta`
 (inclined shear), `30_blind_thrust_fold` (trishear with tip propagation),
 `31_footwall_uplift_gulf` (elastic dislocation), `32_fault_bend_piggyback`
@@ -425,8 +424,8 @@ fold), `34_thrust_range_foreland` (fault bend eroded by stream power),
 ## 4b. Flexure and thermal subsidence
 
 Both lower (or raise) the surface through `TECTONICS`, like `[[tectonics]]`,
-at the end of each step after the faults; they are regional subsidence, the
-sediment does not see them until the next step.
+after the faults, in the middle of each round of a step; the processes of
+the second half of the round see the lowered surface.
 
 - **Flexure.** A thin elastic plate over a fluid mantle carries the change of
   load since the start of the run, q = g (ρs Δh + ρw ΔD + ρt ΔT): Δh is the
@@ -450,9 +449,9 @@ sediment does not see them until the next step.
   not change. The plate is solved on its own grid: the model grid with a
   margin of 4α on each side, cells of at least α/16 and at most 160 nodes a
   side (coarser for a stiff plate under a large model), factorised once.
-  The water load uses the depth at the end of the step before, so a basin
-  that deepens fills with water over a few steps (each step adds ρw/ρm of
-  the one before). The log gives D, α and the plate.
+  The water that
+  fills the room made by the bending is a load too: the solution is repeated
+  until the plate moves less than 1e-6 m. The log gives D, α and the plate.
 - **Thermal subsidence** (uniform stretching): after rifting with stretching
   factor β ended at t0, S(t) = E0 r(β) (1 − exp(−(t − t0) / τ)), with
   r(β) = (β/π) sin(π/β). E0 = 3200 m is the subsidence of a water-filled
@@ -482,15 +481,18 @@ lowered by the detachment-limited incision E = `erodibility` · Q^m · S^n
 (m/ka; S slope), times `sediment_erodibility` where deposits lie on the
 basement, solved implicitly down the flow paths (stable for long steps: a
 node is not cut below its receiver), and at most to the transport capacity
-`transport` · Q · S · time (m³, time in ka) of its load. The eroded basement
+`transport` · Q · S · time (m³, time in ka) of its load. That holds for sand
+of 0.25 mm; a class with diameter d (mm) moves 0.25 / max(d, 0.1) times as
+easily (Engelund and Hansen 1967 at the same flow; the limit of 0.1 mm is a
+choice), as in sheet flow. The eroded basement
 gives the basement fractions. Above its capacity the flow deposits,
 coarsest first; at the sea the coarse grains fill the water next to the
 entry and the fines spread as a plume (`plume_length`), as in sheet flow.
 The step is cut into increments of at most 1 m of erosion or deposition.
 
 Dispersion smooths the valleys away if it is strong on land: the examples
-give it a small multiplier above sea level. Run after sheet flow in each
-step; the log lists the parameters and the budget the volume brought to the
+give it a small multiplier above sea level. It is the first process of a pass (from the
+source of the sediment to its sink; the second pass runs the other way); the log lists the parameters and the budget the volume brought to the
 sea and carried over the grid edges (including the plume).
 
 Orographic rain: the runoff of a land node is multiplied by
@@ -518,8 +520,8 @@ it. Ground leaves land nodes only; nodes under the sea receive it and keep
 it. The step is split so that the explicit scheme is stable. The ground
 taken carries the composition of the eroded layers (the basement supplies
 its fractions) and is laid down where it arrives; nothing crosses the grid
-edges. It runs before stream power in each step (its row in the surface
-budget is `hillslope`). Typical diffusivities are 1 to 50 m²/ka.
+edges. It runs after stream power (its row in the volume balance is
+`hillslope`). Typical diffusivities are 1 to 50 m²/ka.
 
 Examples: `36_orographic_range_rain`, `37_critical_taper_wedge`.
 
@@ -610,7 +612,7 @@ channels come to fit the prism they carry. The load spreads over the wet
 nodes (a diffusion over the tidal `excursion`) and settles where u is
 below uc, faster for faster-settling grains: sand stays near the
 channels and mud builds the flats up towards high water. Nothing leaves
-the model (budget row `tides`, net 0). It runs right after sheet flow.
+the model (budget row `tides`, net 0). It runs after the rivers.
 `TIDE_VELOCITY_MAP` holds the peak velocity (m/s). Critical velocities
 are about 0.2 m/s for mud, 0.3 to 0.5 m/s for sand and 1 m/s or more for
 gravel; tidal ranges above 4 m are macrotidal.
@@ -876,8 +878,8 @@ step); over a time t the part 1 − e^(−r t) of the uncemented grains in the
 zone is cemented (r the rate times `time_curve`), a layer partly in the
 zone in proportion. Thickness and the surface do not change; the cemented
 grains take the properties of their sediment: give it a large diameter so
-that transport hardly moves it (a 10 m diameter is 16 times harder to move
-than 1 mm carbonate sand), a low porosity in `[compaction]`, and list it
+that transport hardly moves it (a 10 m diameter is 10 000 times harder to
+move than 1 mm carbonate sand), a low porosity in `[compaction]`, and list it
 in `[karst]` `soluble` or not. It runs after karst. `CEMENT_MAP` holds the
 thickness cemented in the step (m); `CEMENT_FRACTION`, written after the
 last step, the cemented part of the deposit of each step at the end of
@@ -1170,7 +1172,7 @@ of the explicit schemes (section 4r) and the grain-class constants of the
 run. It also holds the length of the result
 file written up to it and a hash of those bytes. Writing checkpoints does
 not change the result. A checkpoint is about the size of the sediment
-columns, so it grows with the steps (19 to 69 MB in example 55). It is
+columns, so it grows with the steps (17 to 59 MB in example 55). It is
 written to a temporary file and renamed, so a stopped run leaves no
 broken checkpoint.
 
@@ -1202,7 +1204,7 @@ The checkpoint file is binary, little-endian, with a 64-byte header:
 | Bytes | Content |
 |---|---|
 | 8 | `STDSACKP` |
-| 4 | version (3; others are refused) |
+| 4 | version (8; others are refused) |
 | 8 | fingerprint of the run file (a hash of its keys and values after `--set`, without `step_count`, `[checkpoint]` and `output`) |
 | 4 | step k (int32) |
 | 8 | time at the end of step k (ka, float64) |
@@ -1294,8 +1296,8 @@ on_limit = "warn"        # "stop": stop the run when a cap is reached
 
 Without the table the run is the same as before, to the byte. The table
 is part of the run file checked by a restart (section 4q); the record so
-far is kept in the checkpoint. The channels have their own stable
-increments (at most 0.25, one dimension along the path), growth is
+far is kept in the checkpoint. The rivers solve their bed
+implicitly and split a call only for accuracy, growth is
 an exact solution in pieces (its line gives the most times a piece was
 halved), and the tides and slope failure run passes until the load has
 settled.
@@ -1460,9 +1462,8 @@ level_curve = { include = "examples/01_scree_apron/curves/disp_level.toml" }
 - Published ranges (Rivenæs 1997, Table 1, in m²/ka): marine shelves
   and slopes about 10⁵, delta fronts 2·10⁷ to 5·10⁸, alluvial and
   coastal plains 10⁶ to 2·10⁸, hillslopes about 2·10⁴. The examples keep
-  the smaller strengths of the earlier scheme (10² to 10⁴ m²/ka at the
-  shelf, times their level curves), measured from the decay of a cosine
-  surface.
+  smaller strengths (10² to 10⁴ m²/ka at the shelf, times their level
+  curves), so that the rivers and the waves keep their part.
 - The old key `factor` is refused with a message: give `diffusivity`
   instead.
 
@@ -1518,7 +1519,7 @@ Nothing is built above the sea level and no sediment crosses the edges of
 the grid. The heights and the shares of the types in the active layer are
 solved together, implicitly, in increments that keep the estimated height
 error at most `[stability] wave_height_tolerance` and that of the shares at
-most 0.05; the volume of each type closes to rounding.
+most 0.1; the volume of each type closes to rounding.
 
 **The start surface.** Waves fill a shelf that is shallower than the profile
 at balance, and the shoreline then advances by kilometres without a river.

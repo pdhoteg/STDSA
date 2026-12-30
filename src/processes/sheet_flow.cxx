@@ -433,7 +433,10 @@ void moveByOverlandFlow(Grid& top, Strata& strata, const Vec& mobility,
 
   int nsed = strata.types();
   double cellarea = (double)cellside * cellside;
-  double maxtrans = mobility.max();
+  // The capacity holds for the reference sand of flow_mobility.h; the class
+  // that moves most easily sets how much the bed can change
+  const double per_ka = sed_factor / cellarea;
+  const double most_per_ka = per_ka * mobility.max();
 
   // Plume length of each sediment: the finest goes plume_length, the
   // others less as they settle faster. Short ones fill next to the entry.
@@ -460,14 +463,14 @@ void moveByOverlandFlow(Grid& top, Strata& strata, const Vec& mobility,
   if (!law) {
     for (int i : r.order)
       capmax = max(capmax, r.q[i] * r.slope[i]);
-    capmax *= sed_factor * duration / (double)cellarea;
+    capmax *= most_per_ka * duration;
   }
   if (law) { // No more than the stream-power incision
     vector<double> e;
     streamIncision(r, strata, *law, duration, e);
     for (int i : r.order)
-      capmax = max(capmax, min(r.q[i] * r.slope[i] * sed_factor * duration /
-        (double)cellarea, e[i]));
+      capmax = max(capmax, min(r.q[i] * r.slope[i] * most_per_ka * duration,
+        e[i]));
   }
   // Stream power: the implicit incision is stable, so larger increments
   double maxinc = law ? kMaxStreamIncrement : kMaxThickIncrement;
@@ -481,7 +484,7 @@ void moveByOverlandFlow(Grid& top, Strata& strata, const Vec& mobility,
     st->record(law ? Scheme::StreamPower : Scheme::SheetFlow, nsteps, 0, 0,
       ceil(capmax / maxinc));
   double dt = duration / (double)nsteps;
-  double capcoeff = sed_factor * dt / (double)cellarea / maxtrans;
+  double capcoeff = per_ka * dt;
 
   // Offsets around an entry, nearest first
   vector<int> offx, offy;
@@ -514,11 +517,11 @@ void moveByOverlandFlow(Grid& top, Strata& strata, const Vec& mobility,
       if (law->look_up_rock)
         law->look_up_rock();
       dt = used < most - 1 ? followedIncrement(r, strata, *law, left,
-        sed_factor / cellarea, maxinc, incision) : left;
-      capcoeff = sed_factor * dt / (double)cellarea / maxtrans;
+        most_per_ka, maxinc, incision) : left;
+      capcoeff = per_ka * dt;
       last = dt >= left;
       needed += last ? max(1.0, ceil(largestCut(r, strata, *law, dt,
-        sed_factor / cellarea, incision) / maxinc - 0.02)) : 1.0;
+        most_per_ka, incision) / maxinc - 0.02)) : 1.0;
       left -= dt;
     }
     else

@@ -2,7 +2,8 @@
 
 This manual shows how to build, run and read STDSA models. Each process
 and each structural regime is explained with a worked example: a run of
-`examples/` that you can start in a few seconds, change and run again.
+`examples/` that you can start, change and run again. Most take from a second
+to a minute and a half.
 
 - Part I covers the ideas and a first run.
 - Part II covers the sedimentary processes.
@@ -71,7 +72,8 @@ Python 3 with NumPy and Matplotlib (SciPy for a few of them).
 south–north, `cellside` metres apart. In model coordinates, node
 (ix, iy) is at x = ix · cellside and y = iy · cellside. `[grid]`
 `xorigin`, `yorigin` and `rotation` place the grid in the world. The
-examples use 160 × 100 nodes with 100 m cells (16 × 10 km).
+examples use 160 × 100 nodes; their cells are 100 m (a box of 16 × 10 km), or
+500 m or 1 km where a larger river needs a larger box.
 
 **Sediments.** A model has a few sediment types, each given by a grain
 diameter (`[sediments] diameters`, mm). Coarse grains move less readily
@@ -147,7 +149,7 @@ build/STDSA examples/04_birdsfoot_lobes/run.toml
 ```
 
 The log shows the input as STDSA understood it, one line per step, and
-at the end the time taken, the sediment budget and the stability table.
+at the end the volume balance, the stability table and the time taken.
 The result is `examples/04_birdsfoot_lobes/output/result.gridb`.
 
 Look at it:
@@ -320,8 +322,8 @@ times the curve's value at the node's elevation; one number instead of
 the list gives every class the same. Published values (Rivenæs 1997)
 are about 10⁵ m²/ka on marine shelves and slopes, 2·10⁷ to 5·10⁸ on
 delta fronts, 10⁶ to 2·10⁸ on alluvial and coastal plains and 2·10⁴ on
-hillslopes; the examples use smaller values, those of the earlier
-scheme, so that the channels and waves keep their part.
+hillslopes; the examples use smaller values, so
+that the rivers and waves keep their part.
 - The peak at sea level makes a delta front and shoreface.
 - The low value below 60 m keeps mud on the basin floor.
 - Rising values on high ground stand for steeper, faster-eroding slopes.
@@ -405,6 +407,9 @@ often a real fan shifts its channel.
   slope.
 - Change `breakout_height` (0.4 to 1.3 in nature) for more or fewer
   avulsions.
+- Change `active_layer` in example 62 (a gravel river whose bed grows a lag of
+  coarse grains): a thicker layer takes part, and more of the surface is
+  armoured.
 - Add a second source with a different composition (example 11: a
   river beside a reef; example 53: rift fans).
 
@@ -512,6 +517,8 @@ source areas. The water runs downhill, split among the lower neighbours
 by slope.
 - It carries an amount of sediment set by its discharge and slope,
   eroding below that and depositing above it (coarsest first).
+- `sed_factor` holds for sand of 0.25 mm. Grains half as large move twice
+  as easily, down to 0.1 mm; gravel of 2 mm moves 8 times less easily.
 - At the sea, coarse grains fill the water near the entry up to sea
   level, and fines spread offshore as a plume. `plume_length` is the
   decay length of the finest sediment.
@@ -729,8 +736,8 @@ lean.
 **Stream power.** `[stream_power]` cuts valleys into rising ground. Rain
 (`runoff`) falls on all the land and gathers into rivers. They erode the
 bed at a rate of `erodibility` · Q^m · S^n (Q discharge, S slope), and
-carry the debris (up to `transport` capacity) to fans, lakes and the
-sea. Orographic rain can be added:
+carry the debris (up to `transport` capacity, for sand of 0.25 mm; finer
+grains move more easily, as in sheet flow) to fans, lakes and the sea. Orographic rain can be added:
 - `rain_gradient`: more rain with height;
 - `wind_azimuth` and `windward_factor`: more rain on slopes facing the
   wind.
@@ -1313,8 +1320,8 @@ through the model as it grows.
 
 The **log** of a run ends with:
 - the time taken;
-- the sediment budget (how much each process raised and lowered the
-  surface);
+- the volume balance (what each process brought, made, carried off the grid
+  or dissolved, and whether it adds up);
 - the stability table (chapter 28);
 - the tables of the features in use: grain-class budget, provenance
   volumes, systems tracts.
@@ -1367,15 +1374,15 @@ well_step = 0.1  # m
 
 [[seismic]]  # dip line
 file = "dip_line.sgy"
-y = 5000
+y = 35000
 [[seismic]]  # strike line
 file = "strike_line.sgy"
-x = 11500
+x = 57500
 
 [[well]]
 name = "W1_shelf"
-x = 7000
-y = 5000
+x = 35000
+y = 35000
 ```
 
 How it is computed:
@@ -1393,8 +1400,8 @@ What it writes:
 - with `[[facies]]` or `[provenance]` in the run, also facies and source
   logs.
 
-The frequency is high here because the example is only a few tens of
-metres thick. Use 20–40 Hz to compare with field seismic.
+The frequency is high here because the deposit is thin: at most
+about 110 m. Use 20–40 Hz to compare with field seismic.
 
 **Depth migration. Example 61_pinnacle_depth_imaging** images carbonate
 pinnacles in time and in depth:
@@ -1643,17 +1650,18 @@ A warning names the scheme and what to change.
 ```toml
 [stability]
 height_tolerance = 0.005  # m, slope dispersion
-wave_height_tolerance = 0.1  # m, waves
 diffusion_number = 0.2  # at most per increment (limit 0.25)
 cap_factor = 15  # on every cap of increments and passes
 on_limit = "warn"  # "stop": stop when a cap is reached or volume is lost
 ```
 
-`height_tolerance` is the largest estimated height error of an
-increment of slope dispersion (default 0.01 m), `wave_height_tolerance`
+The snippet is that of example 56. `height_tolerance` is the largest
+estimated height error of an increment of slope dispersion (default 0.01 m), `wave_height_tolerance`
 the same for the waves (default 0.1 m): a smaller value takes more
-increments and is more accurate; the log gives the largest error accepted. `diffusion_number` adds increments to hillslope
-diffusion, which costs time but gives smoother, more accurate results. `cap_factor` raises the caps that keep runaway cases short.
+increments and is more accurate; the log gives the largest error accepted.
+`diffusion_number` adds increments to hillslope
+diffusion, which costs time but gives smoother, more accurate results.
+`cap_factor` raises the caps that keep runaway cases short.
 
 ## 29. Troubleshooting
 
@@ -1668,17 +1676,18 @@ diffusion, which costs time but gives smoother, more accurate results. `cap_fact
 | A fault moves the wrong side | `hw_side` is relative to the trace direction (chapter 15) |
 | Lateral fault motion does nothing | motion under half a cell over the run moves no columns; use a higher rate or smaller cells |
 | Different results after a code change | run `ctest` (README): every example must stay byte-identical unless the change is meant to alter results |
-| Slow runs | the channel and dispersion schemes dominate; fewer sediment types, larger cells or longer steps help; an ensemble runs members in parallel (`threads`) |
+| Slow runs | rivers, waves, turbidity currents and dispersion dominate; fewer sediment types, larger cells or longer steps help; an ensemble runs members in parallel (`threads`) |
 
-Results are the same on macOS, Linux and Windows. Two runs of the same
-input give the same bytes, so any difference comes from a change in the
-input or the code.
+Two runs of the same input on one computer give the same bytes, on any number
+of threads. Another compiler or system has other mathematical functions, so
+results can differ there in the last digits, and where rivers choose their own
+course also in the place of a channel. The stored results come from macOS.
 
 ## 30. Index of examples by topic
 
 | Topic | Examples |
 |---|---|
-| Dispersion, channels | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel |
+| Dispersion, rivers | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel, 62 armoured gravel bed |
 | Turbidity currents | 13 basin-floor lobe, 14 gullied slope |
 | Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore current at a coastal corner |
 | Sheet flow | 23 sheetflood fan delta, 40 fan-delta collapse |

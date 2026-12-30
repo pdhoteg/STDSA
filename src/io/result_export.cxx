@@ -35,6 +35,7 @@ Description
 
 #include "../core/detmath.h"
 #include "grid_file.h"
+#include "node_positions.h"
 #include "surface_names.h"
 
 namespace stdsa {
@@ -78,25 +79,9 @@ std::string xmlEscape(const std::string& s) {
 // Geometry and layers
 
 /// World coordinates of the grid nodes
-struct NodeXY {
-  std::vector<double> x, y; // index ix + nx * iy
-};
-
-NodeXY nodeXY(const ResultSteps& r) {
-  NodeXY p;
-  const double pi = 3.14159265358979323846;
-  double rot = -r.rotation * pi / 180.0; // Clockwise rotation
-  double c = dm::cos(rot);
-  double s = dm::sin(rot);
-  p.x.resize((size_t)r.nx * r.ny);
-  p.y.resize(p.x.size());
-  for (int iy = 0; iy < r.ny; iy++)
-    for (int ix = 0; ix < r.nx; ix++) {
-      size_t i = (size_t)ix + (size_t)r.nx * iy;
-      p.x[i] = (ix * c - iy * s) * r.cellside + r.xorigin;
-      p.y[i] = (ix * s + iy * c) * r.cellside + r.yorigin;
-    }
-  return p;
+NodePositions nodePositions(const ResultSteps& r) {
+  return stdsa::nodePositions(r.nx, r.ny, r.cellside, r.xorigin, r.yorigin,
+    r.rotation);
 }
 
 /// Surfaces 0..last as eroded by the surfaces up to step last, and lowered
@@ -296,7 +281,7 @@ bool writeVts(const std::string& path, const VtsGrid& g, std::string& err) {
 }
 
 /// 3D grid of the state at the end of step last (0: the bathymetry)
-VtsGrid stateGrid(const ResultSteps& r, const NodeXY& xy, int last) {
+VtsGrid stateGrid(const ResultSteps& r, const NodePositions& xy, int last) {
   VtsGrid g;
   std::vector<Grid> z = erodedSurfaces(r, last);
   g.nx = r.nx;
@@ -310,8 +295,8 @@ VtsGrid stateGrid(const ResultSteps& r, const NodeXY& xy, int last) {
     for (int iy = 0; iy < r.ny; iy++)
       for (int ix = 0; ix < r.nx; ix++) {
         size_t i = (size_t)ix + (size_t)r.nx * iy;
-        g.points.push_back(xy.x[i]);
-        g.points.push_back(xy.y[i]);
+        g.points.push_back(xy.easting[i]);
+        g.points.push_back(xy.northing[i]);
         g.points.push_back(z[k](ix, iy));
         elev.push_back(z[k](ix, iy));
       }
@@ -415,7 +400,7 @@ VtsGrid stateGrid(const ResultSteps& r, const NodeXY& xy, int last) {
 }
 
 /// Sea-level plane over the grid at the end of step last
-VtsGrid seaGrid(const ResultSteps& r, const NodeXY& xy, int last) {
+VtsGrid seaGrid(const ResultSteps& r, const NodePositions& xy, int last) {
   VtsGrid g;
   g.nx = 2;
   g.ny = 2;
@@ -425,8 +410,8 @@ VtsGrid seaGrid(const ResultSteps& r, const NodeXY& xy, int last) {
   for (int j = 0; j < 2; j++)
     for (int i = 0; i < 2; i++) {
       size_t n = (size_t)cx[i] + (size_t)r.nx * cy[j];
-      g.points.push_back(xy.x[n]);
-      g.points.push_back(xy.y[n]);
+      g.points.push_back(xy.easting[n]);
+      g.points.push_back(xy.northing[n]);
       g.points.push_back(r.sealevel[last]);
     }
   g.fieldData.push_back({"TIME", r.time[last]});
@@ -436,13 +421,13 @@ VtsGrid seaGrid(const ResultSteps& r, const NodeXY& xy, int last) {
 
 bool exportVts(const ResultSteps& r, const std::string& path,
   std::string& err) {
-  NodeXY xy = nodeXY(r);
+  NodePositions xy = nodePositions(r);
   return writeVts(path, stateGrid(r, xy, (int)r.time.size() - 1), err);
 }
 
 bool exportPvd(const ResultSteps& r, const std::string& path, int every,
   std::string& err) {
-  NodeXY xy = nodeXY(r);
+  NodePositions xy = nodePositions(r);
   std::filesystem::path p(path);
   std::string stem = p.stem().string();
   std::string dirname = stem + "_vts";
@@ -594,7 +579,7 @@ bool writeNetcdf(const std::string& path,
 bool exportNetcdf(const ResultSteps& r, const std::string& path,
   std::string& err) {
   int nt = (int)r.time.size();
-  NodeXY xy = nodeXY(r);
+  NodePositions xy = nodePositions(r);
   std::vector<Grid> z = erodedSurfaces(r, nt - 1);
   enum { DX = 0, DY = 1, DT = 2 };
   std::vector<std::pair<std::string, int>> dims = {
@@ -649,8 +634,8 @@ bool exportNetcdf(const ResultSteps& r, const std::string& path,
       putBE(var.data, &x, 8);
     vars.push_back(std::move(var));
   };
-  xyVar("x_world", xy.x, "x world coordinate (easting)");
-  xyVar("y_world", xy.y, "y world coordinate (northing)");
+  xyVar("x_world", xy.easting, "x world coordinate (easting)");
+  xyVar("y_world", xy.northing, "y world coordinate (northing)");
 
   {
     NcVar var{"sealevel", {DT}, {textAttr("long_name", "sea level"),

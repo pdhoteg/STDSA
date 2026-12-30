@@ -6,7 +6,7 @@
 
 **Nearest analog.** Lower Mississippi alluvial valley, USA.
 
-**What to check.** Belts of the river 20 to 40 km wide, up to 9 m thick near the inflow and 1-5 m farther on, 50 % mud (the river brings up to one part of mud for each part of sand to the land; the rest leaves the plain); the river moved from one belt to the next by a few avulsions. The plain is 160 km long: single meanders are far smaller than a cell of 1 km.
+**What to check.** One to three belts of the river, 30 to 50 km wide together (where more than 1 m thick), up to 9 m thick near the inflow and 1-5 m on average farther on, 50 % mud (the river brings up to one part of mud for each part of sand to the land; the rest leaves the plain); the river moved from one belt to the next by three avulsions. The plain is 160 km long: single meanders are far smaller than a cell of 1 km. With twice the rounds of a step ([time] rounds) the final surface differs by 0.15 m rms and the deposit by 3.6 %.
 
 Run (from the repository folder):
 

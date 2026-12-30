@@ -52,7 +52,8 @@ void sheetFlowSources(const SheetFlowInput& in, double begin, double end,
 /// Move sediment by sheet flow from timebeg to timeend (ka) at sea level
 /// sealevel. The water runs from the sources down the land surface, split
 /// among the lower neighbours by slope. It carries sed_factor * discharge
-/// * slope * time (m3) of sediment: it erodes where it carries less and
+/// * slope * time (m3) of the reference sand (flow_mobility.h), more of finer
+/// and less of coarser grains: it erodes where it carries less and
 /// deposits, coarsest first, where it carries more. Where it reaches the
 /// sea its load settles: coarse grains fill the water next to the entry up
 /// to sea level, fine grains spread as a plume that thins with distance

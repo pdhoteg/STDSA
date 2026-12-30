@@ -15,7 +15,7 @@ stratigraphy that can be cut, mapped and exported.
 |---|---|
 | Dispersion | diffusion of sediment downslope with a diffusivity per grain class (so the deposits sort), scaled by water depth, time and position; solved to a set height error |
 | Rivers and lakes | rivers from point sources, their width, depth and transport from their water and grain size: beds that rise or cut down to carry the load, ridges that break out to lower ground, lakes with outlets, mouth bars that step forward, mud spreading over the sea |
-| Turbidity currents | short, large flows from point sources along down-slope paths |
+| Turbidity currents | short, large flows of muddy water from point sources, spreading over the sea floor: they erode where they are fast and lay down lobes where they slow |
 | Growth | in-place production (carbonate, organic) controlled by depth, wave energy, water clarity and time; carbonate factory presets (tropical, cool-water, mud-mound) |
 | Waves | waves from offshore with shoaling, refraction, breaking and bed friction; each grain size moves toward its own natural beach profile, so shorefaces build out or retreat and sort |
 | Wave currents | maps of the longshore current driven by waves breaking at an angle to the shore (it carries no sediment) |
@@ -31,7 +31,7 @@ stratigraphy that can be cut, mapped and exported.
 | Cementation | early marine cement in the shallow sea floor and meteoric cement in exposed carbonates, turning loose grains into hard, hard-to-move cemented ones; cemented part of each step's deposit |
 | Compaction | loss of porosity with burial depth: buried layers thin and the horizons above them sink |
 | Tectonics | vertical uplift and subsidence from maps and time curves |
-| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper; relay ramps and hard linkage of overlapping faults; cross-fault profiles (exponential decay, listric inclined shear, trishear fault-propagation folds with tip propagation, elastic dislocation, flat–ramp–flat fault-bend folds, detachment folds); lateral motion of the sediment columns (strike-slip offset, heave); folding of buried layers by the displacement at their depth; thrust sheets carried over their footwall (buried sections); thrust sequences (forward-breaking, break-back, out of sequence, critical-taper wedges); structure before or after transport, in sub-steps |
+| Faults | kinematic normal, reverse, strike-slip and oblique faults with along-strike taper; relay ramps and hard linkage of overlapping faults; cross-fault profiles (exponential decay, listric inclined shear, trishear fault-propagation folds with tip propagation, elastic dislocation, flat–ramp–flat fault-bend folds, detachment folds); lateral motion of the sediment columns (strike-slip offset, heave); folding of buried layers by the displacement at their depth; thrust sheets carried over their footwall (buried sections); thrust sequences (forward-breaking, break-back, out of sequence, critical-taper wedges) |
 | Flexure | isostatic response of an elastic plate (or local, Airy) to the changing load of sediment, water and, optionally, thrust sheets and folds (flexural foreland basins) |
 | Salt | a viscous salt layer under the model that flows away from under depocentres (withdrawal minibasins) toward thin roofs (diapirs), and downslope under a sloping floor |
 | Backstripping | after the run, the deposits of each step are decompacted and replaced by water (Airy isostasy): decompacted thickness and tectonic subsidence through time |
@@ -262,13 +262,13 @@ writes the best fit to `best.csv`. See section 7 of
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 56 runs, one for each classic
+[`examples/`](examples/README.md) holds 62 runs, one for each classic
 depositional setting, each with its nearest real-world analog and what to
 check:
 
 | Group | Examples |
 |---|---|
-| Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · meandering river · sheetflood fan delta |
+| Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · large river on a flood plain · sheetflood fan delta · armoured gravel bed |
 | Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore current · compacting mud delta |
 | Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas · karstified platform · carbonate factory ramp · cemented platform top |
 | Deep water | basin-floor turbidite fan · gullied slope · fan-delta collapse · pelagic drape and CCD · silled-basin source rock |
@@ -301,9 +301,11 @@ runs every example and compares its result byte for byte with the stored
 one in `examples/<name>/output/` (for the ensemble examples, their
 `members.csv` and `sensitivity.csv` or `best.csv`; with synthetics, also
 the `.sgy` and `.las` files; example 55 is also restarted from each of
-its checkpoints). The results are the same on macOS, Linux
-and Windows: the code uses its own portable math functions and is compiled
-without fused multiply-add.
+its checkpoints). The stored results come from macOS (Apple
+silicon, Clang). The code is compiled without fused multiply-add, but it uses
+the mathematical functions of the system: on another system or compiler
+results can differ in the last digits, and these tests can then fail although
+the program is right.
 
 ## Repository layout
 
@@ -333,7 +335,7 @@ src/
                       ParaView, NetCDF, GRDECL,
                       ZMAP+/CPS-3 and CSV/XYZ export,
                       SEG-Y and LAS files
-examples/             61 example runs and their scripts
+examples/             62 example runs and their scripts
 tests/                ctest script and unit tests
 docs/
   USER_MANUAL.md      worked examples of every process and regime

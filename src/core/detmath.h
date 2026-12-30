@@ -17,14 +17,13 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Portable math functions
-    Revision 1.0
+    Math functions of the program
 
-    The transcendental functions of the double math library (sin, cos, pow,
-    exp, ...) are rounded differently by each compiler and platform. Flow
-    paths magnify these small differences, so results would depend on the
-    platform. Computing them in double precision and rounding the result to
-    double gives the same results everywhere.
+    All transcendental functions (sin, cos, pow, exp, ...) go through this
+    file, so that they can be replaced in one place. They are those of the
+    system's library. Libraries round the last digit differently, and flow
+    paths magnify such differences: a run gives the same bytes on computers
+    with the same library, not on every system.
 \*---------------------------------------------------------------------------*/
 
 #ifndef DETMATH_H_

@@ -6,7 +6,7 @@
 
 **Nearest analog.** Late Pleistocene shelf-margin deltas of the Gulf of Mexico (Lagniappe delta).
 
-**What to check.** Two falls of sea level to about -52 m send the shoreline 45 km out to the shelf edge and two rises bring it back. The shelf keeps highstand and transgressive layers, 10 m thick near the coast and 3 m in its middle; the lowstand deltas stack at the shelf edge, up to 46 m thick (36 km3 in all, 60 % mud).
+**What to check.** Two falls of sea level, to -57 and -52 m, send the shoreline 48 to 51 km out to the shelf edge and two rises bring it back. The shelf keeps highstand and transgressive layers, 10 m thick near the coast and 3 m in its middle; the lowstand deltas stack at the shelf edge, up to 46 m thick (36 km3 in all, 60 % mud).
 
 Run (from the repository folder):
 

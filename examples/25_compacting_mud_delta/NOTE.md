@@ -6,7 +6,7 @@
 
 **Nearest analog.** Mississippi River delta plain, Louisiana (subsidence by compaction of Holocene muds).
 
-**What to check.** A mud-rich delta (83 % mud, 36 km3 in 1 ka) spreads over the shelf, 3-4 m thick on average and up to 9.1 m, and builds the coast 24 km out. The sand (17 %) stays along the river belts; beyond x = 50 km nearly all is mud. Horizons sink after they form where mud thickens over them, by up to 0.08 m (summary: horizon lowering by compaction): the deposit is thin and only 1 ka old. The volume balance of the run shows compaction taking 0.29 km3, 0.8 % of the deposit.
+**What to check.** A mud-rich delta (83 % mud, 36 km3 in 1 ka) spreads over the shelf, 3-4 m thick on average and up to 9.1 m, and builds the coast 24 km out. The sand (17 %) stays along the river belts; beyond x = 50 km 88 % is mud. Horizons sink after they form where mud thickens over them, by up to 0.08 m (summary: horizon lowering by compaction): the deposit is thin and only 1 ka old. The volume balance of the run shows compaction taking 0.29 km3, 0.8 % of the deposit.
 
 Run (from the repository folder):
 

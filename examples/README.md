@@ -1,6 +1,6 @@
 # Depositional-system examples
 
-Sixty runs, each a classic depositional setting, from alluvial fans to atolls,
+Sixty-two runs, each a classic depositional setting, from alluvial fans to atolls,
 rift lakes, sinking margins, eroding uplands and sea-level cycles. Each one names its nearest real-world analog and
 says what to look for in the result, so you can check the model against geology
 you know.
@@ -115,9 +115,10 @@ python examples/run_examples.py
 python examples/run_examples.py -j 2 10_lagoon_ring 15_halfgraben_lake
 ```
 
-Run alone, most take from under a second to about a minute; 20, 52, 53, 54 and
-55 take 2 to 3 minutes and 49 about 16. Several at a time are slower each.
-Each result (`output/result.gridb`) is 12–84 MB, about 1.4 GB for all 60. The
+Run alone, most take from under a second to about a minute; 13, 14, 20, 42, 52,
+53 and 55 take 80 to 120 seconds and 49 about 11 minutes (Apple silicon). All 62,
+one after the other, take 42 minutes. Several at a time are slower each.
+Each result (`output/result.gridb`) is 8–84 MB, about 1.4 GB in all. The
 stored results let you check a build: `ctest` runs every example and compares its
 result byte for byte with the stored one (see the main README).
 
@@ -200,7 +201,7 @@ The inputs are made by `make_examples.py`. Edit the example there and rebuild:
 python examples/make_examples.py 05_cuspate_wavefront
 ```
 
-Without names it rebuilds all 46.
+Without names it rebuilds all of them but 62, whose inputs are kept as they are.
 
 ## Modelling notes
 
@@ -288,7 +289,7 @@ Without names it rebuilds all 46.
   other rules, e.g. a sand cutoff of 0.7 for the shoreface, and see the
   net-to-gross and the connectivity change.
 - `55_gulf_rift_checkpoints` writes checkpoints after steps 15, 30, 45
-  and 60 (`output/result_15.ckpt` ...; 15 to 49 MB, so they are not
+  and 60 (`output/result_15.ckpt` ...; 17 to 59 MB, so they are not
   stored with the example). Restart from one:
   `build/STDSA --restart examples/55_gulf_rift_checkpoints/output/result_30.ckpt examples/55_gulf_rift_checkpoints/run.toml`
   cuts the result back to step 30 and runs steps 31 to 60 again, giving

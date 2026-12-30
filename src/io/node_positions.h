@@ -17,23 +17,27 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Mobility of the grain classes from their diameters (temporary)
+    Positions of the grid nodes on the map, for files of other programs
 \*---------------------------------------------------------------------------*/
 
-#include "core/table_mobility.h"
-#include "core/detmath.h"
+#pragma once
+
+#include <vector>
 
 namespace stdsa {
 
-Vec tableMobility(const Vec& diameters) {
-  const double kPower = 0.30103;   // log10(2)
-  const double kLargest = 10000.0; // mm; larger blocks hardly move
-  Vec mobility(diameters.n_elem);
-  for (arma::uword k = 0; k < diameters.n_elem; k++) {
-    const double d = diameters(k);
-    mobility(k) = d <= kLargest ? 100.0 * dm::pow(d, -kPower) : 62500.0 / d;
-  }
-  return mobility;
-}
+/// Positions of all nodes, m. Node (ix, iy) is at index ix + iy * nx.
+struct NodePositions {
+  std::vector<double> easting;
+  std::vector<double> northing;
+};
+
+/// Nodes of a grid of nx by ny nodes, both at least 1, `cellside` metres
+/// apart. Node (0, 0) lies at (xorigin, yorigin). `rotation` turns the grid
+/// clockwise about it, in degrees, seen from above; at 0 the first index runs
+/// to the east and the second to the north. All values are finite and
+/// `cellside` is above 0.
+NodePositions nodePositions(int nx, int ny, double cellside, double xorigin,
+                            double yorigin, double rotation);
 
 } // namespace stdsa

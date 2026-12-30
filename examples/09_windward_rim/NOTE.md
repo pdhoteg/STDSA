@@ -4,7 +4,7 @@
 
 **Nearest analog.** Belize barrier reef / Great Bahama Bank margin.
 
-**What to check.** A reef rim at the shelf edge (x = 8.7 km) keeps up with the rise to 0.5 m below the sea; behind it the lagoon lies 5 to 10 m deep (8 m on average), as the reef takes the power of the waves and growth in still water is slow; in front the steep foreslope falls to 250 m within 1.5 km. The waves and the growth run twice forward and twice backward in each step ([time] rounds = 2).
+**What to check.** A reef rim at the shelf edge (x = 8.7 km) keeps up with the rise to 0.5 m below the sea; behind it the lagoon lies 3 to 10 m deep (7 m on average), as the reef takes the power of the waves and growth in still water is slow; in front the steep foreslope falls to 250 m within 1.5 km. The waves and the growth run twice forward and twice backward in each step ([time] rounds = 2).
 
 Run (from the repository folder):
 

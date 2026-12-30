@@ -6,7 +6,7 @@
 
 **Nearest analog.** Severn estuary and Bristol Channel (UK); Cobequid Bay - Salmon River estuary, Bay of Fundy (Canada).
 
-**What to check.** Peak tidal currents (TIDE_VELOCITY_MAP) stay between 1.4 and 1.8 m/s at the fastest node, and the fastest twentieth of the nodes runs above 1.0 to 1.4 m/s; measured spring tides in the Severn reach 1 to 2 m/s. The estuary fills by 3.5 m on average, three quarters mud, and the coast moves 12 km out. The tides keep channels open at the mouth: 5 m deep at x = 52.5 km, 6 m at 55 km and 8 m at 57.5 km. Further in they fill, where the Severn keeps its channels. A few channels one cell wide run straight along the grid. Without [tide] the estuary fills to sea level, with no channel west of x = 57 km, and the coast moves 15 km out. The tides need up to 16000 passes a call, so [stability] raises their cap; with the default cap they would stop early, with a warning.
+**What to check.** Peak tidal currents (TIDE_VELOCITY_MAP) stay between 1.4 and 2.5 m/s at the fastest node, and the fastest twentieth of the nodes runs above 0.9 to 1.4 m/s; measured spring tides in the Severn reach 1 to 2 m/s, and up to 2.5 m/s in some channels. The estuary fills by 4.5 m on average, three quarters mud, and the coast moves 11 km out. The tides keep channels open at the mouth: 5 m deep at x = 52.5 km, 6 m at 55 km and 8 m at 57.5 km. Further in they fill, where the Severn keeps its channels. A few channels one cell wide run straight along the grid. Without [tide] the estuary fills to sea level, with no channel west of x = 57 km, and the coast moves 14 km out. The tides need up to 16000 passes a call, so [stability] raises their cap; with the default cap they would stop early, with a warning.
 
 Run (from the repository folder):
 

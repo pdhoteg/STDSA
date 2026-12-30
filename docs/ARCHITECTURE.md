@@ -9,7 +9,7 @@ described in [FILE_FORMATS.md](FILE_FORMATS.md).
 
 ```
 CMakeLists.txt              builds everything, registers the checks
-tests/unit/                 unit tests of curves, grid tools and grid files
+tests/unit/                 unit tests of the routines, one program a topic
 tests/check_example.cmake   runs one example and compares its result
                             with the stored one (an ensemble example:
                             its members.csv, sensitivity.csv or
@@ -41,7 +41,12 @@ src/
     links/                  one Link per process: from the run file and the
                             state to the functions in processes/; all_links
                             lists those a run uses, run_settings checks the
-                            settings, wave_sea holds the waves of a pass
+                            settings, wave_sea holds the waves of a pass;
+                            land: stream power, hillslopes, sheet flow;
+                            rivers; coast: tides, waves; deep_water:
+                            turbidity currents, pelagic rain, slope
+                            failure, organic matter; slope_dispersion;
+                            carbonates: growth, karst, cementation
     result_file.h/.cxx      ResultFile: the result of a run
     structure.h/.cxx        Structure: tectonics, faults, salt, thermal
                             subsidence and flexure
@@ -102,11 +107,13 @@ src/
     river_water.h/.cxx      settling over the water at a mouth, the bar
     river_settings.h/.cxx   checks of [[channel]] and values from them
     rivers.h/.cxx           rivers: courses, mouths, breakouts, exchange
-                            with the strata (moveRivers, RiverState)
+                            with the strata (moveRivers, RiverState);
+                            river_run.h: one call of it, for its tests
     turbidity_laws.h/.cxx   mixing, erosion, settling and start of a current
     turbidity_flow.h/.cxx   one increment of the current (finite volumes)
     turbidity_currents.h/.cxx  events, exchange with the bed, volumes
     turbidity_settings.h/.cxx  checks of [[turbidity_current]]
+    flow_mobility.h/.cxx    how easily each class moves in flow over land
     sheet_flow.h/.cxx       sheet flow: routing of water from source maps,
                             erosion, deposition and the plume at the sea
                             (moveByOverlandFlow, shared with stream power)
@@ -166,7 +173,7 @@ src/
   core/
     types.h                 Vec, Grid, IntGrid, ByteGrid, Volume,
                             Curve, CurveList, TableList, Point, Node
-    detmath.h               portable math (same results on every platform)
+    detmath.h               math functions (of the system's library)
     piecewise_curve.h/.cxx  PiecewiseCurve: curves of the run file
     grid_sampling.h/.cxx    height and slope between the nodes
     grid_checks.h/.cxx      first value that is not a number, all zero
@@ -204,6 +211,7 @@ src/
                             any map), lines of interpretation files
                             (readPolylines: fault traces)
     seismic_files.h/.cxx    SEG-Y and LAS writers (writeSegy, writeLas)
+    node_positions.h/.cxx   positions of the grid nodes on the map
     result_export.h/.cxx    export of a result: ParaView (.pvd, .vts),
                             NetCDF (.nc); horizons and layers of the
                             final state for the other formats
@@ -223,7 +231,7 @@ Run state: everything a run keeps from step to step belongs to its
 set, flexure plate) and the horizons; there are no function-local statics
 with state. So several run files in one call (`STDSA a.toml b.toml`) give
 the same results as separate calls. The sediment types (count, sources)
-belong to the run's `Strata`; their transportabilities are
+belong to the run's `Strata`; how easily they move in flow over land is
 `ModelInput::mobility`.
 
 ## 2. Main classes
@@ -404,7 +412,7 @@ belong to the run's `Strata`; their transportabilities are
   when they meet a footwall column and lists the footwall columns covered
   (`buried()`); `Structure` sums their sediment in `FAULT_BURIED`.
   With `[maps] erosion = true`, `Simulation` keeps the change of the
-  surface by the transport in the step (`step_change_`) and its eroded
+  surface by the transport in the step and its eroded
   part summed over the run (`exhumation_`), both moved with the columns,
   and writes `EROSION` and `EXHUMATION`.
 - **`Horizons`** (`model/horizons.h`): with compaction, lateral motion or
@@ -418,7 +426,7 @@ belong to the run's `Strata`; their transportabilities are
   it for the loads of flexure and salt.
   After the last step `Horizons::write` writes `HORIZON_SHIFT` (with
   lateral motion: the written surface less the one followed) and
-  `HORIZON_DX`, `HORIZON_DY`; `buildInitialState` and the export
+  `HORIZON_DX`, `HORIZON_DY`; `startFromResult` and the export
   (`erodedSurfaces`, `stateGrid`) use them.
 
   With `[backstrip]` `writeStep` keeps the water depth (sea level less
@@ -441,7 +449,7 @@ belong to the run's `Strata`; their transportabilities are
   (`groupMaps`), also next to groups that have one.
 
   With `[synthetic]` the layer counts and the time of each step are kept
-  the same way, and after the measures `Simulation::writeSyntheticFiles`
+  the same way, and after the measures `Simulation`
   hands the final columns, surface and sea level to `writeSynthetics`
   (`model/synthetic.h`). Its `Model` gives each layer of a column (top
   down) its mean porosity over the layer, matrix velocity and grain
@@ -473,7 +481,7 @@ belong to the run's `Strata`; their transportabilities are
   frequencies, so the files are the same with any number of threads.
 
   With `[provenance]` each grain class is carried as one copy per source
-  (the sources of `Strata`). In `buildInitialState`, before the columns
+  (the sources of `Strata`). At the start, before the columns
   are made, `setupProvenance` names the sources (basement, channel
   sources, growth groups, pelagic rain, bedrock units; same name, one
   source) and `Strata::make` is given nclass classes and g sources:
@@ -487,9 +495,9 @@ belong to the run's `Strata`; their transportabilities are
   copy of their source (channel source rows, growth `sed_id`, pelagic
   composition, bedrock unit fractions). The processes then need no
   change: they see nclass g sediments. `writeStep` writes `SED<i>` per
-  class (`classTopFrac`, summed over the copies) and one
-  `PROV_<NAME>` per source (`sourceFraction`); after the budget
-  `reportProvenance` logs the volume of each source (`sourceVolumes`).
+  class (summed over the copies) and one
+  `PROV_<NAME>` per source (`sourceFraction`); after the budget the log gives the volume of each source
+  (`sourceVolumes`).
   `expandMeasures` turns the `sediments` and `sources` of a measure into
   copies; the synthetic wells sum the copies per class and per source.
 
@@ -514,7 +522,7 @@ belong to the run's `Strata`; their transportabilities are
   the run without `[[facies]]` plus these maps.
 
   Checkpoints (`checkpoint.h`, version 8): after each step that `[checkpoint]`
-  names, `writeCheckpointFile` records the length and FNV-1a hash of the
+  names, `saveCheckpoint` records the length and FNV-1a hash of the
   result file so far and `saveState` writes the state with a
   `StateWriter`: the columns (`Strata::visit`, read back with
   `Strata::restore`), every
@@ -524,7 +532,7 @@ belong to the run's `Strata`; their transportabilities are
   process through `Link::save` (river courses, step
   totals). Each part starts with a `tag`, so that a reader
   out of step stops at the part where it starts. A restart
-  (`setRestart`, `restartRun`) builds the set-up as a new run but writes
+  (`setRestart`, `goOnFromCheckpoint`) builds the set-up as a new run but writes
   its start to a temporary file; it checks the fingerprint of the run
   file (`runFingerprint`: the parsed tree after `--set`, without
   `step_count`, `[checkpoint]` and `output`), that the temporary start
@@ -621,7 +629,7 @@ belong to the run's `Strata`; their transportabilities are
   cementation, compaction). `moveColumns` follows lateral motion, and
   `visit`/`restore` store and read back the whole state. Functions on one
   node may run on different nodes at the same time.
-- **`bedExchange`** (`core/bed_exchange.h`): the exchange of one node
+- **`exchangeBed`** (`core/bed_exchange.h`): the exchange of one node
   with a flow in one increment, on plain arrays. Each type leaves the
   active layer at a rate in proportion to its share and its mobility, and
   the equations are solved implicitly (Newton's method on the change of
@@ -674,17 +682,13 @@ found in `$ARMADILLO_ROOT` or Homebrew; with MSVC, OpenBLAS from the
 Armadillo examples is linked and `setargv.obj` expands wildcards for STDSA.
 `-ffp-contract=off` is required: results must not depend on fused
 multiply-add. `-DSTDSA_OPENMP=ON` (off by default) links OpenMP (Homebrew
-`libomp` on macOS): the products of the diffusion solver
-(`bed_diffusion.cxx`; grids of 1024 nodes or more, the grain moving
-stays in order), the erosion of each round of `dispersionIncrement`
-(the nodes of a round never feed each other, and their loads are passed
-on in the order of the round) and the per-column loop of
-`compactColumns` then run on `OMP_NUM_THREADS` threads, with the same
-result bytes as on one. It does not make the examples faster, nor a grid
-of 640 x 400 nodes: most of the time goes into steps that must run in
-order (the rounds of dispersion, one after the other). The PSPI depth migration
-(`pspiModelAndMigrate`) does gain: its frequencies are independent and
-run in blocks, one per thread. Without CMake:
+`libomp` on macOS): loops over the nodes of slope dispersion, waves, turbidity currents,
+growth, water clarity and compaction then run on `OMP_NUM_THREADS` threads
+where the grid is large enough, with the same result bytes as on one. The
+examples do not get faster, nor does a grid of 400 x 400 nodes with a river:
+the rivers take most of the time there and work down their course node after
+node. The PSPI depth migration (`pspiModelAndMigrate`) does gain: its
+frequencies are independent and run in blocks, one per thread. Without CMake:
 
 ```bash
 clang++ -std=c++17 -O2 -ffp-contract=off -I<armadillo>/include \

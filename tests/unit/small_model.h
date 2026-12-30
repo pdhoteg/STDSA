@@ -28,11 +28,11 @@ Description
 #include <string>
 #include <vector>
 
-#include "core/table_mobility.h"
 #include "io/run_file.h"
 #include "model/links/link.h"
 #include "model/links/run_settings.h"
 #include "model/run_start.h"
+#include "processes/flow_mobility.h"
 #include "tests/unit/check.h"
 
 namespace test {
@@ -56,7 +56,7 @@ struct SmallModel {
     stdsa::RunStart start;
     check(stdsa::startFromSurface(in, stdsa::GrainSources(), start, error),
           error, __FILE__, __LINE__);
-    in.mobility = stdsa::tableMobility(in.sed_diameters);
+    in.mobility = stdsa::flowMobility(in.sed_diameters);
     if (in.sea_level_curve.empty())
       stdsa::PiecewiseCurve::make({stdsa::Point(0, in.sealevel)},
                                   in.sea_level_curve, error);

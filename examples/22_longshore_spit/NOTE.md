@@ -4,7 +4,7 @@
 
 **Nearest analog.** Sandy Hook, New Jersey, where such a current feeds a spit.
 
-**What to check.** Longshore current to the north, about 1 m/s in the 200 to 300 m wide surf zone along both straight coasts (maps WAVE_CUR_VX_MAP and WAVE_CUR_VY_MAP); almost none on the oblique stretch between them, which lies in the lee of the waves. The straight coasts stay within 0.2 km of their start, because the bed starts from the beach profile of its sand. The oblique stretch starts steeper than that; it flattens and goes back by up to 0.3 km. The current does not carry sediment, so no spit grows.
+**What to check.** Longshore current to the north, about 1 m/s in the 200 to 300 m wide surf zone along both straight coasts (maps WAVE_CUR_VX_MAP and WAVE_CUR_VY_MAP); almost none on the oblique stretch between them, which lies in the lee of the waves. The straight coasts stay within 0.25 km of their start, because the bed starts from the beach profile of its sand. The oblique stretch starts steeper than that; it flattens and goes back by up to 0.3 km. The current does not carry sediment, so no spit grows.
 
 Run (from the repository folder):
 

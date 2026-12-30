@@ -129,6 +129,12 @@ if(STDSA_UNIT_TESTS)
   foreach(part time cells)
     add_test(NAME unit_slope_${part} COMMAND test_slope ${part})
   endforeach()
+  # Grain sizes in flow over land; positions of the nodes on the map
+  foreach(part flow_mobility node_positions)
+    add_executable(test_${part} tests/unit/test_${part}.cxx)
+    target_link_libraries(test_${part} PRIVATE stdsa_core)
+    add_test(NAME unit_${part} COMMAND test_${part})
+  endforeach()
   # Slope dispersion: diffusion of the deposits
   foreach(part bed_diffusion slope_dispersion)
     add_executable(test_${part} tests/unit/test_${part}.cxx)

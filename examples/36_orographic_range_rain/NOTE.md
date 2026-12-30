@@ -4,7 +4,7 @@
 
 **Nearest analog.** ranges with a windward-lee rainfall contrast, such as the Southern Alps of New Zealand and the Olympic Mountains (Washington), at a small scale.
 
-**What to check.** The log lists the orographic rain (gradient 1 per km, wind from 90 degrees, windward factor 20) and the hillslope diffusivity. Over 500 ka the EXHUMATION map (eroded thickness summed since the start; structure_analysis.py gives its mean along y = 5 km per km) is about twice as large on the eastern, windward front of the range (x = 5-6.5 km, mean about 85 m) as on its western back slope (x = 2.5-4 km, about 35 m); without the orographic rain the two are close (about 55 and 45 m). Hillslope creep moves about 0.3 km3 of ground into the valleys and onto the plains at the foot of the range and the fans at the foot of the eastern front (up to about 90 m) are thicker than the fill of the trough behind the range (up to about 75 m).
+**What to check.** The log lists the orographic rain (gradient 1 per km, wind from 90 degrees, windward factor 20) and the hillslope diffusivity. Over 500 ka the EXHUMATION map (eroded thickness summed since the start; structure_analysis.py gives its mean along y = 5 km per km) is about three times as large on the eastern, windward front of the range (x = 5-6.5 km, mean about 95 m) as on its western back slope (x = 2.5-4 km, about 32 m); without the orographic rain the two are close (about 52 and 44 m). Hillslope creep moves about 0.3 km3 of ground into the valleys and onto the plains at the foot of the range. The fans at the foot of the eastern front are up to about 85 m thick, the fill of the trough behind the range up to about 105 m.
 
 Run (from the repository folder):
 

@@ -6,7 +6,7 @@
 
 **Nearest analog.** Central Great Barrier Reef shelf (Burdekin River), Australia.
 
-**What to check.** The delta in the south (y < 20 km) builds out 18 km on average over the shelf in 10 ka, with 0.37 of carbonate in the deposit; well north of it (y > 30 km), in clear water, 0.97 of the deposit is carbonate, up to 4.2 m thick and thickest on the middle and outer shelf. The inner shelf there stays under a few metres of water: growth is slow where the waves are weak. The two interfinger along the edge of the delta. River channels switch with small changes, so single heights near the delta vary by many metres from run to run.
+**What to check.** The delta in the south (y < 20 km) builds out 18 km on average over the shelf in 10 ka, with 0.38 of carbonate in the deposit; well north of it (y > 30 km), in clear water, 0.99 of the deposit is carbonate, up to 4.2 m thick and thickest on the middle and outer shelf. The inner shelf there stays under a few metres of water: growth is slow where the waves are weak. The two interfinger along the edge of the delta. River channels switch with small changes, so single heights near the delta vary by many metres from run to run.
 
 Run (from the repository folder):
 

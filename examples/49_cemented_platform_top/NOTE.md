@@ -4,7 +4,7 @@
 
 **Nearest analog.** Pleistocene of the Bahamas and Florida (meteoric cementation of exposed grainstones, aragonite to calcite below exposure surfaces) and the hardgrounds of shallow Persian Gulf and Bahamian platforms.
 
-**What to check.** CEMENT_MAP gives the thickness cemented in each step: most of it at the lowstands, when the platform top is exposed. CEMENT_FRACTION (written after the last step) gives the cemented part of the deposit of each step at the end: 72 % of the platform deposit (x < 10 km), 25 % at the margin (x = 10-11 km) and under 1 % on the slope (x > 11 km), which stays under water. 2.0 km3 is cemented in all (the line "Cementation" of the log). Run it without [cementation] to see what the cement holds back.
+**What to check.** CEMENT_MAP gives the thickness cemented in each step: most of it at the lowstands, when the platform top is exposed. CEMENT_FRACTION (written after the last step) gives the cemented part of the deposit of each step at the end: 72 % of the platform deposit (x < 10 km), 25 % at the margin (x = 10-11 km) and under 1 % on the slope (x > 11 km), which stays under water. 2.0 km3 is cemented in all (the line "Cementation" of the log). Run it without [cementation] to see what the cement holds back. With twice the rounds of a step ([time] rounds) the final surface differs by 0.96 m rms.
 
 Run (from the repository folder):
 

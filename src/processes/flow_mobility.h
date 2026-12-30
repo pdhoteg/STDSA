@@ -17,10 +17,12 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Mobility of the grain classes from their diameters
+    How easily each grain size moves in the flow over the land
 
-    TEMPORARY. The rivers, the dispersion and the overland flow still use
-    this table. It goes when they get their own transport laws.
+    At the same flow the transport law of Engelund and Hansen (1967), A
+    Monograph on Sediment Transport in Alluvial Streams, goes with 1 / d.
+    The capacity of the flow is given for a reference sand, so the mobility
+    of a class is its transport relative to that sand.
 \*---------------------------------------------------------------------------*/
 
 #pragma once
@@ -29,8 +31,18 @@ Description
 
 namespace stdsa {
 
-/// Mobility of each type from its diameter (mm): 100 at 1 mm, twice as much
-/// for each factor of 10 finer
-Vec tableMobility(const Vec& diameters);
+/// Diameter of the sand for which the capacity of the flow is given, mm.
+/// Its mobility is 1.
+constexpr double kReferenceDiameter = 0.25;
+
+/// Finer grains do not move more easily than grains of this diameter, mm.
+/// The law is meant for sand above about 0.15 mm; finer beds carry more than
+/// it gives (Ma et al., 2017, Science Advances 3, e1603298). The limit is a
+/// choice, the same as in the river formulas.
+constexpr double kLeastDiameter = 0.1;
+
+/// Mobility of each class, dimensionless, from its diameter in mm (finite
+/// and above 0): kReferenceDiameter / max(diameter, kLeastDiameter)
+Vec flowMobility(const Vec& diameters);
 
 } // namespace stdsa

@@ -4,7 +4,7 @@
 
 **Nearest analog.** Enewetak / Bikini atolls, Marshall Islands.
 
-**What to check.** A round reef rim about 0.6 m below the sea and 400 to 500 m wide (shallower than 3 m), a lagoon 40 m deep in the middle and steep outer flanks. The waves come evenly from 12 directions, so the rim is the same all round. The waves and the growth run twice forward and twice backward in each step ([time] rounds = 2); the inner slope of the rim depends on that number.
+**What to check.** A round reef rim about 0.6 m below the sea and 400 to 500 m wide (shallower than 3 m), a lagoon 40 m deep in the middle and steep outer flanks. The waves come evenly from 12 directions, so the rim is the same all round. The waves and the growth run twice forward and twice backward in each step ([time] rounds = 2); the inner slope of the rim depends on that number. With four rounds the final surface differs by 0.28 m rms.
 
 Run (from the repository folder):
 

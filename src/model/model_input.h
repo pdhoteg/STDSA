@@ -127,7 +127,7 @@ struct ModelInput {
                      // none: 2.5 diameters)
   Vec sed_settling; // m/s, per sediment, settling speed (0 or none: from
                     // the diameter)
-  Vec mobility; // Of each sediment, from the diameters (table_mobility.h)
+  Vec mobility; // Of each sediment in flow over land (flow_mobility.h)
   double active_layer = 0.1; // Mixed top of the bed that the flow reaches (m)
   std::vector<Grid> base_fractions; // Per sediment; 1 x 1: one value
 
