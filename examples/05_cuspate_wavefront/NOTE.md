@@ -6,7 +6,7 @@
 
 **Nearest analog.** Sao Francisco delta, Brazil.
 
-**What to check.** One broad cuspate bulge around the river mouth (y = 5 km): the shoreline builds out 4.3 km on average in 8 ka, about 4.5 km from y = 1 to 5 km and 3 to 3.5 km at the south and north edges. The deposit (0.79 km3) is up to 18 m thick, half sand and half mud on land, mud 0.75 and more off the coast. Small spikes of the shoreline are old river mouths.
+**What to check.** One broad cuspate bulge around the river mouth (y = 5 km): the shoreline builds out 4.3 km on average in 8 ka, about 4.5 km from y = 1.5 km to the north edge and 2.5 km at the south edge. The deposit (0.79 km3) is up to 18 m thick, half sand and half mud on land, mud 0.75 and more off the coast. Small spikes of the shoreline are old river mouths.
 
 Run (from the repository folder):
 

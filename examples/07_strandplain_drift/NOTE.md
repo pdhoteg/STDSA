@@ -6,7 +6,7 @@
 
 **Nearest analog.** Nayarit strandplain, Pacific coast of Mexico.
 
-**What to check.** The coast builds out about 6 km on average in 6 ka, 6 to 7 km in the south near the river and 5 to 6 km in the north, about 1 m a year (the dated ridges of the analog advanced 1.8 to 6 m a year). The deposit (1.2 km3) is half sand, half mud, up to 22 m thick. The longshore current does not carry sediment yet: narrow spikes of the shoreline at old river mouths are not smoothed into the ridges of the real strandplain.
+**What to check.** The coast builds out about 5.5 km on average in 6 ka, 6 to 8 km in the south and the middle and less than 1 km at the north edge, about 1 m a year (the dated ridges of the analog advanced 1.8 to 6 m a year). The deposit (1.2 km3) is half sand, half mud, up to 24 m thick. The longshore current does not carry sediment yet: narrow spikes of the shoreline at old river mouths are not smoothed into the ridges of the real strandplain.
 
 Run (from the repository folder):
 

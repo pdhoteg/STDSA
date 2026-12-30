@@ -24,10 +24,11 @@ Description
                 one step of 2 ka: it finishes, no solve fails on a singular
                 pivot, each class closes within 1e-12 of the volume moved,
                 and the commit does what was solved. The heights are
-                compared with a run at ten times finer limits, stored in
-                tests/data/fine_*.txt (made by tools/shoreface_beds with
-                limits 0.1). Every measure of the difference is printed;
-                its mean must be within 5 % of the mean bed change
+                compared with a finer run, stored in tests/data/fine_*.txt:
+                its limits were 0.01 m of height and 0.005 of a share, 10
+                and 20 times finer than those of the program. Every measure
+                of the difference is printed; its mean must be within 5 %
+                of the mean bed change
       bed_sources
                 bed 22 with two sources per class: each type closes, and
                 the heights are those of one source
@@ -137,7 +138,7 @@ int oneStep(const std::string& name) {
   const double mean = sum / changed;
   std::sort(apart.begin(), apart.end());
   const std::size_t n = apart.size();
-  std::printf("against limits ten times finer: mean %.4f m of %.3f m (%.1f "
+  std::printf("against the finer run: mean %.4f m of %.3f m (%.1f "
               "%%), 99 %% of the nodes within %.3f m, largest %.3f m of %.2f "
               "m\n", mean, change / changed, 100.0 * mean * changed / change,
               apart[n - 1 - n / 100], apart.back(), mostChange);

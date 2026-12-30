@@ -171,16 +171,20 @@ const double kLoosest = 0.1;
 const double kSourceTolerance = 1.0e-13;
 
 // Weight of the balances of the height and of the sea against those of the
-// classes: the limits are 0.1 m of height, but 0.05 of a share, 0.005 m
+// classes: the limit of the heights is 0.1 m, that of the shares 0.1, which
+// is 0.01 m of the active layer of 0.1 m
 const double kHeightPart = 0.1;
 
 // A balance is open above this error, m: 1e-6 of the active layer of 0.1 m,
-// and with kHeightPart 1e-6 m of height (heights and
-// shares to 1e-6)
+// and with kHeightPart 1e-6 m of height (heights and shares to 1e-6). With
+// 1e-6 m a beach turned by 180 degrees differs by more than 1e-6 m
 const double kOpen = 1.0e-7;
 
 // The same for the whole increment, which only serves the error of the
-// halves: small against the limits of 0.1 m and 0.05 of a share (0.005 m)
+// halves: a thousandth of the limits of 0.1 m of height (1e-4 m with
+// kHeightPart) and 0.1 of a share (0.01 m). With 1e-4 m what is left open
+// changes the lengths of the increments: the heights then depend on the
+// direction of the beach (2e-5 m) and on the number of sources (4e-3 m)
 const double kOpenWhole = 1.0e-5;
 
 // A type of which a node keeps less than this is checked against what its
@@ -197,7 +201,8 @@ const long kMargin = 2;
 
 // Below this error the equations are close to straight, m: Newton steps are
 // not cut there, since cut steps only creep (measured on the beds 22 and 57:
-// 1e-5 to 1e-3 cost the same)
+// 1e-5 to 1e-3 cost the same). It must be above kOpenWhole, or it has no
+// effect in the solve of the whole increment
 const double kNear = 1.0e-4;
 
 // Below kNear a full step leaves next to nothing in a patch, so an error

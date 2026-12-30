@@ -44,7 +44,7 @@ struct ShorefaceSettings {
   double cellside = 0;            // m
   double sea_level = 0;           // m
   double height_tolerance = 0.1;  // m, `wave_height_tolerance`
-  double share_tolerance = 0.05;  // of a share
+  double share_tolerance = 0.1;   // of a share
   // Length of the first increment tried, ka; 0: the whole span. The
   // `next_increment` of the last step saves the attempts that find it
   double first_increment = 0;

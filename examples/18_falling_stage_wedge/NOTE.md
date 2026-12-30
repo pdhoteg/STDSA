@@ -6,7 +6,7 @@
 
 **Nearest analog.** Late Pleistocene forced-regressive wedges, Rhone shelf (Gulf of Lions).
 
-**What to check.** Sea level falls 70 m in 100 ka and the shoreline moves 52 km out, first fast over the flat shelf (28 km in 10 ka), then slowly down the slope. The shelf keeps a thin sheet (2-6 m) cut by the river; the falling-stage wedges lie at the shelf edge and slope, 17-23 m thick on average and up to 37 m, 63 % mud (29 km3 in all).
+**What to check.** Sea level falls 70 m in 100 ka and the shoreline moves 51 km out, first fast over the flat shelf (28 km in 10 ka), then slowly down the slope. The shelf keeps a thin sheet (2-6 m) cut by the river; the falling-stage wedges lie at the shelf edge and slope, 17-25 m thick on average and up to 39 m, 63 % mud (29 km3 in all).
 
 Run (from the repository folder):
 
