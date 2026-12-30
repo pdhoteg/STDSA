@@ -459,7 +459,8 @@ move sediment across the shore, each grain size towards its own beach
 profile: coarse grains keep a steeper shoreface than fine ones
 (`move_sediment = false` switches this off).
 `[wave_currents]` adds maps of the current that waves drive along the shore
-when they break at an angle. This current does not carry sediment.
+when they break at an angle. `[longshore_drift]` lets the waves carry sand
+along the coast, so that spits and one-sided deltas can grow.
 None of these needs a tuning factor: they follow from the height, period
 and direction of the waves and from the grains (FILE_FORMATS section 4v).
 
@@ -467,16 +468,27 @@ and direction of the waves and from the grains (FILE_FORMATS section 4v).
 
 ```toml
 [[wave]]
-sources = [  # azimuth (deg, from), height Hs (m), period (s)
-  [90, 2, 7, 0.6],
-  [67.5, 1.5, 7, 0.35],
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [120, 1.5, 7, 0.02],
+  [90, 2, 7, 0.04],
+  [60, 1.5, 7, 0.02],
 ]
+
+[longshore_drift]
 ```
 
-The waves come from the east (azimuth 90°), 2 m high, for 60 % of the
-time, and more obliquely, 1.5 m high, for 35 %. The fourth number is the
-share of the time; the shares add up to at most 1, and the rest of the time
-is calm. With one direction the share can be left out.
+Waves 2 m high come from the east (azimuth 90°) for 4 % of the time, and
+lower ones from either side for 2 % each. The fourth number is the share of
+the time; the shares add up to at most 1, and the rest of the time is calm.
+With one direction the share can be left out.
+
+**The shares set how much sand travels.** `[longshore_drift]` needs no other
+value. Give the waves that move most of the sand their share of the time:
+the same waves for most of the year would carry away more sand than a small
+river brings. Use several directions; with one direction the coast can
+become ragged, and the log warns. Keep a river mouth some kilometres away
+from the edges of the grid: a delta that reaches an edge draws sand in over
+it. Check the result with steps half as long.
 
 **The start surface matters.** Waves fill a shelf that is shallower than the
 beach profile of its sand, and the shoreline then advances by kilometres
@@ -487,28 +499,37 @@ coast stays in place far from the river.
 
 ```toml
 [[wave]]
-sources = [[120, 1.5, 9]]  # oblique: from the east-south-east
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [150, 1.5, 9, 0.01],
+  [120, 1.5, 9, 0.025],
+  [90, 1.5, 9, 0.01],
+  [60, 1.5, 9, 0.005],
+]
 
 [wave_currents]
 mixing = 0.5  # M of the mixing by breaking (Battjes 1975)
+
+[longshore_drift]
 ```
 
-The oblique waves drive a current of about 1 m/s along the coast towards the
-north. The example has no river, and its bed starts from the beach profile
-of its sand, so that the straight coasts stay in place.
+Most waves come from the south-east and carry sand along the coast towards
+the north. Where the coast steps back, the sand runs on and builds a spit.
+The example has no river, and its bed starts from the beach profile of its
+sand, so that the straight coasts stay in place.
 
 **Look at:** the wave height (`WAVE_HEIGHT_MAP`), the power lost
-(`WAVE_ERG_MAP`) and the current maps (`WAVE_CUR_VX_MAP`,
-`WAVE_CUR_VY_MAP`) of each step. The current
-carries no sediment, so no spit grows. The stretch between the two straight
-coasts lies in the lee of the waves and has almost no current.
+(`WAVE_ERG_MAP`), the current maps (`WAVE_CUR_VX_MAP`, `WAVE_CUR_VY_MAP`)
+and the sand carried along the coast (`DRIFT_MAP`) of each step. The top of
+the spit is flat, at the sea level: nothing is built above it.
 
 **Try:**
-- Change the azimuth of the waves (90° straight on, 150° more oblique).
-- Change the wave height, or give the waves a share of the time.
+- Change the shares of the four directions: more waves from the south make
+  the spit grow faster, waves from the north hold it back.
+- Leave out `[longshore_drift]`: the corner stays without a spit.
+- Change the wave heights.
 - Raise `[stability] wave_height_tolerance` to 0.3 for a faster, less
   accurate run.
-- Example 07 has oblique waves on a coast with a small river.
+- Example 07 has mostly oblique waves on a coast with a small river.
 
 ## 7. Sheet flow
 
@@ -1689,7 +1710,7 @@ course also in the place of a channel. The stored results come from macOS.
 |---|---|
 | Dispersion, rivers | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel, 62 armoured gravel bed |
 | Turbidity currents | 13 basin-floor lobe, 14 gullied slope |
-| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore current at a coastal corner |
+| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit |
 | Sheet flow | 23 sheetflood fan delta, 40 fan-delta collapse |
 | Tides | 42 macrotidal estuary, 56 ria stability control |
 | Carbonate growth | 08 ooid ramp, 09 windward rim, 10 lagoon ring, 11 reef versus river, 12 pinnacle field, 24 reef gap fans, 48 carbonate factory ramp |

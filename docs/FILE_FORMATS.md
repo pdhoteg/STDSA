@@ -91,7 +91,8 @@ and `nan` are not supported. A key given twice is an error.
 | `[[channel]]` `sources`, `time_curve`, `water_curve`, `flood_share`, `ridge_width`, `breakout_height`, `mud_with_sand`, `rock_erodibility`, `open_edge` | rivers from point sources (section 4w): `sources` (required) one row per river: x, y (m), water in flood (m³/s), then the supply of each sediment (m³/s, volume as laid down with pores, long-term mean) |
 | `[[turbidity_current]]` `sources`, `event_period`, `event_duration`, `time_curve`, `drag`, `mud_strength`, `mud_erosion`, `full_duration` | turbidity currents (section 4x): `sources` (required) rows: x, y (m), width (m), water (m³/s) and sediment of each type (m³/s with pores), both during an event. `event_period` (ka) from one event to the next and `event_duration` (hours) are required. `time_curve`: factor of water and sediment vs time. `drag` (default 0.004, at least 0.001), `mud_strength` (Pa, default 1), `mud_erosion` (m/s, default 1e-7), `full_duration` (default false). The old keys `event_period` and `event_duration` of `[[channel]]` are refused |
 | `[[wave]]` `sources`, `time_curve`, `move_sediment` | waves from the open sea (section 4v): `sources` (required) rows: azimuth the waves come from (degrees clockwise from north), significant height Hs in deep water (m), peak period (s) and, optionally, the share of the time (above 0, at most 1; default 1). The shares of all rows of all groups add up to at most 1; the rest of the time is calm. `time_curve`: factor of the heights vs time. `move_sediment` (default true): the waves move each sediment type toward the profile at balance of its grain size (section 4v); false: they only give wave energy (growth, maps). The old keys `factor` and `sed_factor` are refused |
-| `[wave_currents]` `mixing` | longshore current driven by the waves, one table; needs `[[wave]]` (section 4v). `mixing`: constant M of the mixing by breaking waves, ν = M h (D_b/ρ)^(1/3) (Battjes 1975; default 0.5 after Goda 2006; 0: none). The result is a map of the current; it carries no sediment. The old keys `factor`, `sed_factor` and `max_depth` are refused |
+| `[wave_currents]` `mixing` | longshore current driven by the waves, one table; needs `[[wave]]` (section 4v). `mixing`: constant M of the mixing by breaking waves, ν = M h (D_b/ρ)^(1/3) (Battjes 1975; default 0.5 after Goda 2006; 0: none). The result is a map of the current; sand along the coast comes with `[longshore_drift]`. The old keys `factor`, `sed_factor` and `max_depth` are refused |
+| `[longshore_drift]` `active_depth` | sand and gravel carried along the coast by the waves, one table, off when absent; needs `[[wave]]` with `move_sediment` and a sediment of at least 0.1 mm (section 4v). `active_depth` (m): depth to which the shoreface moves with the coast; absent or 0: from the heights of the waves |
 | `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sand of 0.25 mm, and of a class with diameter d (mm) 0.25 / max(d, 0.1) times as much, as in the law of Engelund and Hansen (1967) at the same flow (0.1 mm is a chosen limit), eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length`, `grain_density` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it, and buried again it compacts further only below the greatest depth it has had. `grain_density` (kg/m3, one value or one per sediment, default 2650) gives the weight of the deposits, grains and pores full of water, for `[flexure]` and `[salt]`. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
@@ -1204,7 +1205,7 @@ The checkpoint file is binary, little-endian, with a 64-byte header:
 | Bytes | Content |
 |---|---|
 | 8 | `STDSACKP` |
-| 4 | version (8; others are refused) |
+| 4 | version (9; others are refused) |
 | 8 | fingerprint of the run file (a hash of its keys and values after `--set`, without `step_count`, `[checkpoint]` and `output`) |
 | 4 | step k (int32) |
 | 8 | time at the end of step k (ka, float64) |
@@ -1512,8 +1513,7 @@ Limits: no refraction around headlands or over shoals, no diffraction
 wind inside the grid. The profile at balance is smooth (no bars, no storm
 and fair-weather change); for mud, and below some 10 to 20 m of water, it is
 extrapolated from beaches of sand and coarser grains. The longshore current
-is a map only: it carries no sediment, so the waves build no spits and no
-one-sided deltas.
+is a map only: the sand along the coast follows from the waves, below.
 
 Nothing is built above the sea level and no sediment crosses the edges of
 the grid. The heights and the shares of the types in the active layer are
@@ -1521,11 +1521,50 @@ solved together, implicitly, in increments that keep the estimated height
 error at most `[stability] wave_height_tolerance` and that of the shares at
 most 0.1; the volume of each type closes to rounding.
 
+**Sand along the coast.** With the table `[longshore_drift]` the waves also
+carry sand and gravel along the coast, so that spits, one-sided deltas and
+smooth river mouths can form. It is off without the table.
+
+| Part | Law |
+|---|---|
+| coast | followed as lines between land and open sea, found anew in each increment; between two nodes it lies where Dean's profile puts it. Lakes and closed lagoons have no drift |
+| breaker line | from deep water over straight contours: Snell's law and the energy flux, with H_b = 0.6 h_b. The energy lost before is read from the wave field at the foot of the shoreface |
+| transport | van Rijn (2014, eq. 6), kg/s: Q = 0.00018 ρ_s g^0.5 tan(β)^0.4 d^−0.6 H_b^3.1 sin 2α_b, summed over the conditions with their shares of the time; not tuned. It is greatest for waves about 41° off the coast in deep water. Within the paper about 80 % of the measured points lie within a factor of 2 |
+| grains | classes of 0.1 mm and coarser, each with its share in the shoreface. Finer grains that a retreat sets free settle in deeper water |
+| growth | what comes in minus what goes out moves the whole shoreface, down to `active_depth`, seaward or landward: D_c ∂n/∂t = −∂Q/∂s |
+| lee | a stretch behind other land gets no waves of the directions that this land blocks |
+| edges | the coast goes on beyond the grid: sand comes in and leaves over the edges |
+| increments | implicit; the coast moves at most half a cell in each |
+
+```toml
+[longshore_drift]
+# active_depth = 10  # m, above 0: depth to which the shoreface moves with
+#                    # the coast. Absent: 9 times the mean height Hs, and at
+#                    # least twice the breaker height of the highest waves
+```
+
+It needs a `[[wave]]` group that moves sediment and a sediment of at least
+0.1 mm. `DRIFT_MAP` gives the net sand carried along the coast (m³ a year,
+pores included). The log ends with the sand that came in and left over the
+edges and what waits for room at the coast.
+
+**The share of the time matters.** Without the drift, a share only sets how
+fast the shoreface reaches its profile. With it, it sets how much sand
+travels: waves of 1.5 m that act all of the time carry far more sand than
+most coasts receive. Give the shares of the waves that count, and several
+directions: with one direction at a steep angle the coast grows ragged (the
+log warns). Such coasts are unstable by nature, so the place of a single
+spit or bar can change with the smallest change of the start bed.
+
+Limits of the drift: no overwash, so thin spits and the lagoons behind them
+stay; no tidal inlets; no bending of the waves around the tip of a spit; one
+profile for the whole shoreface.
+
 **The start surface.** Waves fill a shelf that is shallower than the profile
 at balance, and the shoreline then advances by kilometres without a river.
 Start from a natural profile (example 05) unless this is wanted.
 
-Examples: 05, 07 (shoreface), 22 (current), 08 to 11 (growth only).
+Examples: 05, 07 (rivers and drift), 22 (spit, current), 08 to 11 (growth only).
 
 ## 4w. Rivers and lakes
 
@@ -1668,6 +1707,7 @@ SED1 = ... SEDn = ...
 [WAVE_ERG_MAP, WAVE_ERGVX_MAP, WAVE_ERGVY_MAP]               ! with waves: power lost (W/m2) and its vector along the waves
 [WAVE_HEIGHT_MAP, WAVE_ORBITAL_MAP]                         ! with waves: Hs (m), orbital velocity at the bed (m/s)
 [WAVE_CUR_VX_MAP, WAVE_CUR_VY_MAP]                          ! with wave currents (m/s)
+[DRIFT_MAP]                                                 ! with longshore drift (m3 a year)
 [SFLOW_DISCHARGE_MAP, SFLOW_DEPTH_MAP]                      ! with sheet flow (m3/s, m)
 [TURBIDITY_MAP]                                             ! with a clarity_curve (m/ka)
 [PELAGIC_MAP]                                               ! with pelagic rain (m)

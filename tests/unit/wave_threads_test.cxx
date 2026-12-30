@@ -18,8 +18,8 @@ License
 
 Description
     Threads:
-    wave field, current, diffusion by the waves and the routing of their
-    sediment on 200 x 200 nodes give the same bytes on 1, 4 and 18 threads
+    wave field, current and diffusion by the waves on 200 x 200 nodes give
+    the same bytes on 1, 4 and 18 threads
 \*---------------------------------------------------------------------------*/
 
 #include <cstdio>
@@ -34,7 +34,6 @@ Description
 #include "core/bed_diffusion.h"
 #include "processes/longshore_current.h"
 #include "processes/wave_field.h"
-#include "processes/wave_routing.h"
 #include "processes/wave_transport.h"
 #include "wave_test_support.h"
 
@@ -119,25 +118,11 @@ bool step(std::vector<unsigned char>& all, Checks& check) {
   add(all, ks, "roughness");
   add(all, vx, "vx");
   add(all, vy, "vy");
-  // Routing of waves and current, with its control
-  RoutingSettings rs;
-  rs.waves = ws;
-  rs.diameter = diameter;
-  rs.class_roughness = {0.0, 0.0, 0.16};
-  rs.settling = settle;
-  rs.porosity = porosity;
-  RoutingReport report;
-  if (!check(routeByWaves(top, strata, 0.0, 1.0e-3, conditions, rs, report,
-                          error), error))
-    return false;
   const std::vector<unsigned char> b = bytes(top, strata);
   all.insert(all.end(), b.begin(), b.end());
-  std::printf("  %-10s %016llx\n", "routed", fnv(b.data(), b.size()));
-  std::printf("  current up to %.3f m/s; %d sub-steps, %d rejected, "
-              "largest difference %.3e m, out %.6e m3, in %.6e m3\n",
-              std::max(arma::abs(vx).max(), arma::abs(vy).max()),
-              report.substeps, report.rejected, report.largest_difference,
-              report.out, report.in);
+  std::printf("  %-10s %016llx\n", "layers", fnv(b.data(), b.size()));
+  std::printf("  current up to %.3f m/s\n",
+              std::max(arma::abs(vx).max(), arma::abs(vy).max()));
   return true;
 }
 

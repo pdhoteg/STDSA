@@ -49,4 +49,10 @@ struct WaveCurrentInput {
   double mixing = 0.5; // M of Battjes (1975), Goda (2006, eq. 15)
 };
 
+/// [longshore_drift]
+struct LongshoreDriftInput {
+  bool on = false; // The table is given
+  double active_depth = 0; // m; 0: from the heights of the waves
+};
+
 } // namespace stdsa

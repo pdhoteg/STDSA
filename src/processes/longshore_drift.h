@@ -1,0 +1,103 @@
+/*---------------------------------------------------------------------------*\
+   S  yn                |
+   T  ectonic           |  STDSA: Syn-Tectonic Deformation and
+   D  eformation        |         Sedimentation Architecture
+   S  edimentation      |  Diffusion, channel, wave, growth and fault
+   A  rchitecture       |  driven forward modelling of sedimentary basins
+-------------------------------------------------------------------------------
+Copyright (C) 2026 Prashant Dhote
+-------------------------------------------------------------------------------
+License
+    This file is part of STDSA.
+
+    STDSA is free software: you can redistribute it and/or modify it under
+    the terms of the GNU General Public License as published by the Free
+    Software Foundation, either version 3 of the License, or (at your
+    option) any later version. It is distributed WITHOUT ANY WARRANTY; see
+    <https://www.gnu.org/licenses/> for details.
+
+Description
+    Movement of sand and gravel along the coast by waves
+
+    The coast is followed as a line. In each increment it is found anew in
+    the bed; the waves of all conditions carry sand along its pieces, and
+    each point of it grows or retreats by what comes in minus what goes out.
+    The volumes are placed in the grid node by node, through Strata, so that
+    every grain type closes.
+
+    Grains finer than 0.1 mm do not travel along the coast. The waves keep
+    what a retreat sets free of them in the water. At the end of the step it
+    settles in the open sea, where the bed lies deeper than half the depth of
+    the shoreface: more where there is more room, and less with the distance
+    from the place where it was set free.
+\*---------------------------------------------------------------------------*/
+
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "core/strata.h"
+#include "core/types.h"
+#include "processes/wave_field.h"
+
+namespace stdsa {
+
+struct DriftSettings {
+  double cellside = 0, sea_level = 0;    // m
+  // Depth to which the shoreface moves with the coast, m; 0: 9 times the
+  // mean significant height of the conditions, and at least twice the
+  // breaker height of the largest one
+  double active_depth = 0;
+  // Per class: diameter in m, settling speed in m/s (<= 0: from the
+  // diameter), porosity
+  std::vector<double> diameter, settling, porosity;
+  // For tests only; the program leaves them as they are
+  double largest_advance = 0.5;          // of the coast in an increment, cells
+  bool closed_edges = false;             // true: no sand over the edges
+};
+
+/// Sediment that found no room yet, fine grains included. It is kept between
+/// passes and has to be saved with the state. A negative volume is owed to
+/// the coast.
+struct WaitingSand {
+  std::vector<double> x, y;     // place, m
+  std::vector<double> volume;   // m³, all types of a place next to each other
+};
+
+/// The drift along one coast in the last increment
+struct LineDrift {
+  bool closed = false;    // an island
+  double length = 0;      // m
+  double greatest = 0;    // m³ a year
+  double mean = 0;        // m³ a year, over its length
+};
+
+/// What `moveAlongCoast` did. Volumes are in m³ per type, pores included:
+/// laid - taken = in - out - (waiting at the end - waiting at the start)
+struct DriftReport {
+  std::vector<double> taken, laid;
+  std::vector<double> in, out;       // over the edges of the grid
+  std::vector<double> waiting;       // at the end
+  int increments = 0;
+  bool limit_reached = false;        // the last increment had to take all the
+                                     // time that was left
+  double depth = 0;                  // to which the shoreface moves, m
+  double width = 0;                  // of the shoreface, m
+  // Largest part that waited after an increment, of the sand and gravel
+  // that had been taken or had come in by then
+  double most_waiting = 0;
+  std::vector<LineDrift> lines;
+};
+
+/// Moves sand and gravel along the coasts from `begin` to `end` (ka).
+/// `fields` are those of the conditions on the bed at the begin. `drift`
+/// receives the net volume carried along the coast, m³ a year, at the nodes
+/// nearest to it, and 0 elsewhere. On an error nothing is changed.
+bool moveAlongCoast(Grid& top, Strata& strata, double begin, double end,
+                    const std::vector<WaveCondition>& conditions,
+                    const std::vector<WaveFieldResult>& fields,
+                    const DriftSettings& settings, WaitingSand& waiting,
+                    Grid& drift, DriftReport& report, std::string& error);
+
+}  // namespace stdsa

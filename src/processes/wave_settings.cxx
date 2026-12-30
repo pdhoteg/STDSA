@@ -22,6 +22,8 @@ Description
 
 #include "processes/wave_settings.h"
 
+#include "processes/drift_law.h"
+
 #include <cmath>
 
 namespace stdsa {
@@ -124,6 +126,23 @@ bool checkCurrentSettings(bool has_waves, double mixing, std::string& error) {
     return false;
   }
   return true;
+}
+
+bool checkDriftSettings(bool has_waves, const std::vector<double>& diameter,
+                        double active_depth, std::string& error) {
+  if (!has_waves) {
+    error = "[longshore_drift] needs a [[wave]] group that moves sediment";
+    return false;
+  }
+  if (!std::isfinite(active_depth) || active_depth < 0.0) {
+    error = "[longshore_drift]: `active_depth` must be at least 0";
+    return false;
+  }
+  for (const double d : diameter)
+    if (d >= kFinestDrift) return true;
+  error = "[longshore_drift] needs a sediment of at least 0.1 mm: finer "
+          "grains do not travel along the coast";
+  return false;
 }
 
 bool checkSedimentWaveSettings(const std::vector<double>& roughness,

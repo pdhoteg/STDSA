@@ -1,9 +1,9 @@
-# Longshore current at a coastal corner
-# Analog: Sandy Hook, New Jersey, where such a current feeds a spit
+# Longshore spit at a coastal corner
+# Analog: Sandy Hook, New Jersey
 # Run from the repository folder:
 #   build/STDSA examples/22_longshore_spit/run.toml
 
-title = "Longshore current at a coastal corner"
+title = "Longshore spit at a coastal corner"
 output = "examples/22_longshore_spit/output/result.gridb"
 
 [grid]
@@ -18,8 +18,8 @@ base_fractions = [0, 0.8, 0.2]
 
 [time]
 start = 0
-step_duration = 0.1  # ka
-step_count = 30  # 3 ka in all
+step_duration = 0.05  # ka
+step_count = 12  # 0.6 ka in all
 sealevel = 0  # m
 sealevel_curve = [[0, 0]]  # constant
 
@@ -28,9 +28,14 @@ diffusivity = [162.4, 303.7, 649.8]  # m2/ka, one per grain class
 level_curve = { include = "examples/22_longshore_spit/curves/disp_level.toml" }
 
 [[wave]]
-sources = [  # azimuth (deg, from), height Hs (m), period (s)
-  [120, 1.5, 9],
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [150, 1.5, 9, 0.01],
+  [120, 1.5, 9, 0.025],
+  [90, 1.5, 9, 0.01],
+  [60, 1.5, 9, 0.005],
 ]
 
 [wave_currents]
 mixing = 0.5  # M of the mixing by breaking (Battjes 1975)
+
+[longshore_drift]

@@ -190,8 +190,26 @@ if(STDSA_UNIT_TESTS)
   stdsa_wave_test(wave_settings_test settings)
   stdsa_wave_test(wave_direction_test plane_beds plane_edges edge_mirror one_bump
     island rough_ramp shared threads speed)
-  stdsa_wave_test(wave_addendum_test bump coast_current tables wave_tolerance
-    routing_uniform routing_volume routing_sources routing_opening)
+  stdsa_wave_test(wave_addendum_test bump coast_current tables wave_tolerance)
+  # Sand and gravel along the coast
+  stdsa_wave_test(drift_law_test worked_example breaking table steepest
+    refused)
+  stdsa_wave_test(coast_line_test place sides smoothing open_sea saddle lee
+    strips)
+  stdsa_wave_test(longshore_drift_test straight_0 straight_20 straight_45
+    losses_0 losses_20 losses_45 straight_steep bump_100 bump_50 groyne
+    groyne_20_years groyne_20_years_50 island volume rock mud mud_place
+    mud_full mud_no_room mud_order mirror_mud sorting sources
+    mirror_straight mirror_bump restart kept_waiting default_depth refused
+    threads)
+  stdsa_wave_test(coast_corner_test four_directions set_100 set_fifth set_50
+    set_single set_single_fifth long_600 long_1000 single_50 waiting threads)
+  # These run up to 8 beds side by side
+  foreach(case set_100 set_fifth set_50 set_single set_single_fifth long_600
+      long_1000)
+    set_tests_properties(unit_coast_corner_test_${case} PROPERTIES
+      PROCESSORS 8)
+  endforeach()
   # Rivers and lakes
   stdsa_wave_test(river_channel_test sand_size gravel_size transport_law
     refusals)

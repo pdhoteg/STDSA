@@ -611,6 +611,7 @@ private:
   bool readThrustSequence(const Value& v);
   bool readThermal(const Value& v);
   bool readWaveCurrents(const Value& v);
+  bool readLongshoreDrift(const Value& v);
   bool readCompaction(const Value& v);
   bool readBackstrip(const Value& v);
   bool readSynthetic(const Value& root);
@@ -638,7 +639,7 @@ bool RunReader::read(Value root) {
     "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
     "synthetic", "seismic", "depth_migration", "well", "provenance", "facies", "checkpoint",
     "stability", "budget", "sequence",
-    "wave_currents", "compaction", "dispersion", "growth",
+    "wave_currents", "longshore_drift", "compaction", "dispersion", "growth",
     "channel", "turbidity_current", "wave", "tectonics", "fault",
     "sheet_flow", "tide"};
   if (!checkKeys(root, "", known))
@@ -804,6 +805,8 @@ bool RunReader::readRun(const Value& root) {
   if (!readProcesses(root))
     return false;
   if ((v = root.find("wave_currents")) && !readWaveCurrents(*v))
+    return false;
+  if ((v = root.find("longshore_drift")) && !readLongshoreDrift(*v))
     return false;
   if ((v = root.find("compaction")) && !readCompaction(*v))
     return false;
@@ -1382,6 +1385,16 @@ bool RunReader::readWaveCurrents(const Value& v) {
   if (x && !number(*x, "[wave_currents] mixing", w.mixing))
     return false;
   return true;
+}
+
+bool RunReader::readLongshoreDrift(const Value& v) {
+  Value t;
+  if (!single(v, "longshore_drift", {"active_depth"}, t))
+    return false;
+  LongshoreDriftInput& d = in_.longshore_drift;
+  d.on = true;
+  const Value* x = t.find("active_depth");
+  return !x || number(*x, "[longshore_drift] active_depth", d.active_depth);
 }
 
 bool RunReader::readCompaction(const Value& v) {

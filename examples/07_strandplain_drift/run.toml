@@ -18,8 +18,8 @@ base_fractions = [0, 0.5, 0.5]
 
 [time]
 start = 0
-step_duration = 0.2  # ka
-step_count = 30  # 6 ka in all
+step_duration = 0.1  # ka
+step_count = 30  # 3 ka in all
 sealevel = 0  # m
 sealevel_curve = [[0, 0]]  # constant
 
@@ -32,10 +32,16 @@ level_curve = { include = "examples/07_strandplain_drift/curves/disp_level.toml"
 # flood 160 m3/s, 4 times the mean (assumed)
 flood_share = 0.015  # part of the time in flood
 sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
-  [100, 1500, 160, 0, 0.003, 0.003],
+  [100, 4000, 160, 0, 0.003, 0.003],
 ]
 
 [[wave]]
-sources = [  # azimuth (deg, from), height Hs (m), period (s)
-  [135, 1.5, 9],
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [150, 1.5, 9, 0.02],
+  [135, 1.5, 9, 0.05],
+  [110, 1.5, 9, 0.05],
+  [90, 1.5, 9, 0.03],
+  [60, 1.5, 9, 0.01],
 ]
+
+[longshore_drift]

@@ -17,8 +17,7 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Tests of the sediment moved by waves and by the longshore current:
-    one case per run
+    Tests of the sediment moved by waves: one case per run
 \*---------------------------------------------------------------------------*/
 
 #include <algorithm>
@@ -30,7 +29,6 @@ Description
 #include "core/bed_diffusion.h"
 #include "processes/longshore_current.h"
 #include "processes/wave_field.h"
-#include "processes/wave_routing.h"
 #include "processes/wave_transport.h"
 #include "wave_test_support.h"
 
@@ -155,24 +153,6 @@ struct World {
     return check(diffuse(top, strata, 0.0, duration, k, ds, report, error),
                  "diffuse: " + error);
   }
-
-  /// Waves and current together
-  bool routeStep(Checks& check, RoutingReport& report) {
-    RoutingSettings rs;
-    rs.waves.cellside = dx;
-    rs.waves.sea_level = sea;
-    rs.diameter = diameter;
-    rs.class_roughness.assign(classes, 0.0);
-    rs.settling = settle;
-    rs.porosity = porosity;
-    std::string error;
-    if (!check(routeByWaves(top, strata, 0.0, duration, conditions, rs,
-                            report, error),
-               "routeByWaves: " + error))
-      return false;
-    return check(report.unbalanced == 0.0 && report.above_sea == 0.0,
-                 "routing: nothing unbalanced or left above the sea");
-  }
 };
 
 int noBuilding() {
@@ -188,8 +168,6 @@ int noBuilding() {
     const long n = static_cast<long>(w.nx) * w.ny;
     for (long i = 0; i < n; ++i) columns.push_back(column(w.strata, i));
     if (!w.diffuseStep(check)) return 1;
-    RoutingReport report;
-    if (!w.routeStep(check, report)) return 1;
     for (long i = 0; i < n; ++i) {
       if (before[i] >= w.sea) {
         ++dryNodes;
@@ -210,7 +188,7 @@ int noBuilding() {
 
 int volumes() {
   Checks check;
-  double worstDiffusion = 0.0, worstCurrent = 0.0;
+  double worstDiffusion = 0.0;
   for (int bed = 0; bed < 20; ++bed) {
     World w;
     if (!w.make(300 + bed, check)) return 1;
@@ -224,33 +202,9 @@ int volumes() {
           worstDiffusion, checkVolume(check, "diffusion " + std::to_string(bed),
                                       before, w.strata, top0, w.top, lost, true));
     }
-    // Waves and current: what crossed the edges counts
-    {
-      const std::vector<double> before = budget(w.strata);
-      const std::vector<double> lost = rockLost(w.strata);
-      const Grid top0 = w.top;
-      RoutingReport report;
-      if (!w.routeStep(check, report)) return 1;
-      const std::vector<double> after = budget(w.strata);
-      const double area = w.dx * w.dx;
-      Sum moved;
-      for (arma::uword i = 0; i < w.top.n_elem; ++i) {
-        moved.add(std::fabs(w.top[i] - top0[i]) / 2.0);
-        moved.add(w.strata.rockLost(i) - lost[i]);
-      }
-      moved.add((report.in + report.out) / area);
-      const double scale = std::max(moved.value(), 1e-300);
-      for (int t = 0; t < w.strata.types(); ++t) {
-        const double change = after[t] - before[t];
-        const double edges = (report.type_in[t] - report.type_out[t]) / area;
-        worstCurrent = std::max(worstCurrent, std::fabs(change - edges) / scale);
-      }
-    }
   }
-  std::printf("volumes of each type: diffusion closes to %.2e, routing to "
-              "%.2e of the volume moved (1e-12)\n", worstDiffusion,
-              worstCurrent);
-  check(worstCurrent <= 1e-12, "routing: each type closes");
+  std::printf("volumes of each type: diffusion closes to %.2e of the volume "
+              "moved (1e-12)\n", worstDiffusion);
   return check.result();
 }
 

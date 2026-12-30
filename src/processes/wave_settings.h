@@ -50,6 +50,11 @@ std::string refusedWaveKey(const std::string& group, const std::string& key);
 /// [wave_currents]: needs [[wave]]; mixing at least 0
 bool checkCurrentSettings(bool has_waves, double mixing, std::string& error);
 
+/// [longshore_drift]: needs waves that move sediment and a grain class of at
+/// least 0.1 mm; `diameter` in m; active_depth at least 0
+bool checkDriftSettings(bool has_waves, const std::vector<double>& diameter,
+                        double active_depth, std::string& error);
+
 /// [sediments] roughness and settling_velocity: empty, or one value of at
 /// least 0 for each class
 bool checkSedimentWaveSettings(const std::vector<double>& roughness,

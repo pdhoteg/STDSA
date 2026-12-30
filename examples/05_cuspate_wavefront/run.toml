@@ -18,8 +18,8 @@ base_fractions = [0, 0.5, 0.5]
 
 [time]
 start = 0
-step_duration = 0.2  # ka
-step_count = 40  # 8 ka in all
+step_duration = 0.05  # ka
+step_count = 20  # 1 ka in all
 sealevel = 0  # m
 sealevel_curve = [[0, 0]]  # constant
 
@@ -29,14 +29,17 @@ level_curve = { include = "examples/05_cuspate_wavefront/curves/disp_level.toml"
 
 [[channel]]  # trunk river
 # Local river (assumed); the whole Sao Francisco would fill this window in
-# less than 1 ka; in flood 80 m3/s, 4 times the mean (assumed)
+# less than 1 ka; in flood 400 m3/s, 4 times the mean (assumed)
 flood_share = 0.011  # part of the time in flood
 sources = [  # x (m), y (m), water in flood (m3/s), sediment of each type (m3/s)
-  [100, 5000, 80, 0, 0.0015, 0.0015],
+  [100, 5000, 400, 0, 0.0075, 0.0075],
 ]
 
 [[wave]]
 sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
-  [90, 2, 7, 0.6],
-  [67.5, 1.5, 7, 0.35],
+  [120, 1.5, 7, 0.02],
+  [90, 2, 7, 0.04],
+  [60, 1.5, 7, 0.02],
 ]
+
+[longshore_drift]

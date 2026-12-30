@@ -158,6 +158,7 @@ struct ModelInput {
   std::vector<TurbidityGroup> turbidity; // [[turbidity_current]] groups
   WaveInput wave;
   WaveCurrentInput wave_currents;
+  LongshoreDriftInput longshore_drift;
   std::vector<Movement> tect; // [[tectonics]] groups
   FaultInput fault;
   ThrustSequenceInput thrust_seq;

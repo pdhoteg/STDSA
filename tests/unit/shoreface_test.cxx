@@ -834,7 +834,7 @@ int threads() {
   return check.result();
 }
 
-// Rows of the bed of example 05 (tools/wave_routing_speed: 160 x 100)
+// Rows of the bed of example 05 (160 x 100)
 const int kExampleRows = 100;
 
 // Time one step may take, s

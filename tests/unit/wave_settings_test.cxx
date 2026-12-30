@@ -104,6 +104,15 @@ int main(int argc, char** argv) {
         "negative mixing refused");
   check(checkCurrentSettings(true, 0.0, error), "mixing 0 passes");
 
+  check(!checkDriftSettings(false, {2e-4}, 0.0, error) &&
+            has(error, "[[wave]]"), "[longshore_drift] needs [[wave]]");
+  check(!checkDriftSettings(true, {2e-4}, -1.0, error) &&
+            has(error, "active_depth"), "negative depth refused");
+  check(!checkDriftSettings(true, {2e-5, 9e-5}, 0.0, error) &&
+            has(error, "0.1 mm"), "drift without sand refused");
+  check(checkDriftSettings(true, {2e-5, 2e-4}, 10.0, error),
+        "drift settings pass");
+
   check(!checkSedimentWaveSettings({0, 0}, {}, 3, error) &&
             has(error, "roughness") && has(error, "3"),
         "roughness of the wrong length");

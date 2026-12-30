@@ -1,12 +1,12 @@
 # Cuspate wavefront: wave-dominated delta
 
-**Setting.** River on a sandy coast with waves from the open sea, 8 ka of constant sea level. The model east is the south-east of the analog. Waves: 2 m for 60 % of the time and 1.5 m, more oblique, for 35 %, the middle of reported ranges; periods of 7 s. The shelf slope is that of the analog; the beach profile above 10 m of water is an assumption.
+**Setting.** River on a sandy coast with waves from the open sea, 1 ka of constant sea level. The model east is the south-east of the analog. The waves that move most of the sand: 2 m from the front for 4 % of the time and 1.5 m from either side for 2 % each (assumed), periods of 7 s; they carry sand along the coast. The shelf slope is that of the analog; the beach profile above 10 m of water is an assumption.
 
-**Box, time and river.** 16 x 10 km in cells of 100 m, 8 ka. Local river (assumed); the whole Sao Francisco would fill this window in less than 1 ka; in flood 80 m3/s, 4 times the mean (assumed).
+**Box, time and river.** 16 x 10 km in cells of 100 m, 1 ka. Local river (assumed); the whole Sao Francisco would fill this window in less than 1 ka; in flood 400 m3/s, 4 times the mean (assumed).
 
 **Nearest analog.** Sao Francisco delta, Brazil.
 
-**What to check.** One broad cuspate bulge around the river mouth (y = 5 km): the shoreline builds out 4.3 km on average in 8 ka, about 4.5 km from y = 1.5 km to the north edge and 2.5 km at the south edge. The deposit (0.79 km3) is up to 18 m thick, half sand and half mud on land, mud 0.75 and more off the coast. Small spikes of the shoreline are old river mouths.
+**What to check.** A pointed delta: the shoreline builds out 2.1 km on average in 1 ka, 3.8 km at the river mouth (y = 5.5 km) and 1.6 to 1.8 km near the edges. Waves carry the river sand to both sides, up to 60 000 m3 a year in the last step (DRIFT_MAP), into ridges with lagoons between them. The lagoons stay open, as waves do not wash over the ridges here. The deposit (0.42 km3) is up to 15 m thick, 37 % sand. The place of single ridges and of the mouth depends on the smallest details of the start bed; the form and the volume do not. The steps of 50 years are needed: with 100 years the land grows by half as much again.
 
 Run (from the repository folder):
 

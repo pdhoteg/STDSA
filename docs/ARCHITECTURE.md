@@ -96,8 +96,11 @@ src/
     shoreface.h/.cxx        implicit solver that moves each class toward its
                             beach profile (heights and active layers)
     longshore_current.h/.cxx the current along the shore
-    wave_routing.h/.cxx     sediment of that current; tested on its own, not
-                            used by the simulator yet
+    drift_law.h/.cxx        sand carried along a coast by one wave condition
+    coast_line.h/.cxx       the coast as lines in the grid, their sea side,
+                            lee and shoreface
+    longshore_drift.h/.cxx  growth and retreat of the coast where that
+                            transport changes along it
     slope_dispersion.h/.cxx [[dispersion]]: diffusivity of every class and
                             node from the groups (level, time, map)
     river_channel.h/.cxx    width, depth, slope and transport of a river
@@ -308,7 +311,8 @@ belong to the run's `Strata`; how easily they move in flow over land is
   3. sheet flow
   4. rivers and lakes
   5. tides
-  6. waves, with the longshore current (a map)
+  6. waves: sand along the coast, across it, and the longshore current
+     (a map)
   7. turbidity currents
   8. slope dispersion
   9. pelagic rain

@@ -65,7 +65,8 @@ struct StabilityInput {
 /// The explicit schemes that report to the monitor
 enum class Scheme {
   Dispersion, WaveDispersion, Hillslope, Salt, SheetFlow, StreamPower,
-  Growth, Tides, SlopeFailure, Rivers, Count
+  Growth, Tides, SlopeFailure, Rivers,
+  LongshoreDrift, Count
 };
 
 class Stability {

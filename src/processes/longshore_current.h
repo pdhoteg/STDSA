@@ -18,7 +18,8 @@ License
 
 Description
     Longshore current driven by the momentum the waves give up, against
-    linearised bed friction and the mixing of breaking. The sediment it carries: wave_routing.h.
+    linearised bed friction and the mixing of breaking. It is a map only; the
+    sand that moves along the coast: longshore_drift.h.
 \*---------------------------------------------------------------------------*/
 
 #pragma once

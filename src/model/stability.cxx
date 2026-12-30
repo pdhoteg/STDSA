@@ -36,12 +36,12 @@ namespace {
 
 const char* kNames[] = {"slope dispersion", "wave dispersion", "hillslope",
   "salt", "sheet flow", "stream power", "growth", "tides",
-  "slope failure", "rivers"};
+  "slope failure", "rivers", "longshore drift"};
 
 // What each scheme counts and the setting that changes it
 const char* kUnits[] = {"increments", "increments", "sub-steps",
   "sub-steps", "increments", "increments", "increments", "passes",
-  "passes", "increments"};
+  "passes", "increments", "increments"};
 
 } // namespace
 

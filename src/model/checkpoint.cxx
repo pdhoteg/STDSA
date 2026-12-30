@@ -33,7 +33,7 @@ namespace stdsa {
 namespace {
 
 const char kMagic[8] = {'S', 'T', 'D', 'S', 'A', 'C', 'K', 'P'};
-const uint32_t kVersion = 8;
+const uint32_t kVersion = 9;
 
 } // namespace
 

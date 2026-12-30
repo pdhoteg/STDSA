@@ -238,6 +238,10 @@ def _wave(az, height, period, factor=1.0, sed=None):
     return s
 
 
+# Sand along the coast, to the depth that follows from the waves
+DRIFT = '[longshore_drift]\n'
+
+
 def _wave_climate(rows):
     # Conditions with their own shares of the time; the rest is calm
     return ('[[wave]]\nsources = [  # azimuth (deg, from), height Hs (m), '
@@ -390,24 +394,31 @@ def cuspate_wavefront():
     src = [_river(5000)]
     return dict(
         title='Cuspate wavefront: wave-dominated delta',
-        process='river on a sandy coast with waves from the open sea, 8 ka '
+        process='river on a sandy coast with waves from the open sea, 1 ka '
                 'of constant sea level. The model east is the south-east of '
-                'the analog. Waves: 2 m for 60 % of the time and 1.5 m, more '
-                'oblique, for 35 %, the middle of reported ranges; periods '
-                'of 7 s. The shelf slope is that of the analog; the beach '
-                'profile above 10 m of water is an assumption',
+                'the analog. The waves that move most of the sand: 2 m from '
+                'the front for 4 % of the time and 1.5 m from either side '
+                'for 2 % each (assumed), periods of 7 s; they carry sand '
+                'along the coast. The shelf slope is that of the analog; the '
+                'beach profile above 10 m of water is an assumption',
         analog='Sao Francisco delta, Brazil',
-        check='One broad cuspate bulge around the river mouth (y = 5 km): the '
-              'shoreline builds out 4.3 km on average in 8 ka, about 4.5 km '
-              'from y = 1.5 km to the north edge and 2.5 km at the south '
-              'edge. The deposit (0.79 km3) is up to 18 m thick, half sand '
-              'and half mud on land, mud 0.75 and more off the coast. Small '
-              'spikes of the shoreline are old river mouths.',
+        check='A pointed delta: the shoreline builds out 2.1 km on average '
+              'in 1 ka, 3.8 km at the river mouth (y = 5.5 km) and 1.6 to '
+              '1.8 km near the edges. Waves carry the river sand to both '
+              'sides, up to 60 000 m3 a year in the last step (DRIFT_MAP), '
+              'into ridges with lagoons between them. The lagoons stay open, '
+              'as waves do not wash over the ridges here. The deposit (0.42 '
+              'km3) is up to 15 m thick, 37 % sand. The place of single '
+              'ridges and of the mouth depends on the smallest details of '
+              'the start bed; the form and the volume do not. The steps of '
+              '50 years are needed: with 100 years the land grows by half as '
+              'much again.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
-        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.2, 40, 0) +
+        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.05, 20, 0) +
         _disp(0.04) + _channel(src, rework=0.05, comment='trunk river') +
-        _wave_climate([[90, 2.0, 7, 0.6], [67.5, 1.5, 7, 0.35]]))
+        _wave_climate([[120, 1.5, 7, 0.02], [90, 2.0, 7, 0.04],
+                       [60, 1.5, 7, 0.02]]) + DRIFT)
 
 
 @example
@@ -446,28 +457,35 @@ def tidal_funnel():
 @example
 def strandplain_drift():
     z = natural_shelf(7)
-    src = [_river(1500, 300, 0.001, 0.009, 0.005)]
+    # The mouth lies away from the edge: a delta that reaches the edge
+    # draws sand in over it
+    src = [_river(4000, 300, 0.001, 0.009, 0.005)]
     return dict(
         title='Strandplain drift: sandy coast with a small river and '
               'oblique waves',
-        process='small river in the south, oblique swell from the '
-                'south-east, 6 ka of constant sea level. The waves and the '
-                'shelf are assumptions: no measurements of the analog were '
-                'found',
+        process='small river, swell mostly from the south-east, 3 ka of '
+                'constant sea level. Waves of 1.5 m from five directions '
+                'for 16 % of the time carry sand along the coast. The waves '
+                'and the shelf are assumptions: no measurements of the '
+                'analog were found',
         analog='Nayarit strandplain, Pacific coast of Mexico',
-        check='The coast builds out about 5.5 km on average in 6 ka, 6 to 8 '
-              'km in the south and the middle and less than 1 km at the north '
-              'edge, about 1 m a year (the dated ridges of the analog '
-              'advanced 1.8 to 6 m a year). The deposit (1.2 km3) is half '
-              'sand, half mud, up to 24 m thick. The longshore current does '
-              'not carry sediment yet: narrow spikes of the shoreline at old '
-              'river mouths are not smoothed into the ridges of the real '
-              'strandplain.',
+        check='The waves carry the river sand to the north: the coast north '
+              'of the river mouths builds out 1.5 to 2.5 km in 3 ka, that '
+              'near the south edge less than 1 km; 1.7 km on average, about '
+              '0.6 m a year (the dated ridges of the analog advanced 1.8 to '
+              '6 m a year). The new land in the north is a row of ridges '
+              'with lagoons between them. The deposit (0.44 km3) is 31 % '
+              'sand and up to 15 m thick. The last river mouth, at y = 2.7 '
+              'km, still builds a narrow point into the sea, 3.5 km from the '
+              'first coast. The place of single ridges and mouths depends on '
+              'the smallest details of the start bed.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
-        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.2, 30, 0) +
+        toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.1, 30, 0) +
         _disp(0.05) + _channel(src, rework=0.05, comment='feeder river') +
-        _wave(135, 1.5, 9, 1.0, 0.3))
+        _wave_climate([[150, 1.5, 9, 0.02], [135, 1.5, 9, 0.05],
+                       [110, 1.5, 9, 0.05], [90, 1.5, 9, 0.03],
+                       [60, 1.5, 9, 0.01]]) + DRIFT)
 
 
 # 3 ------------------------------------------------------------- carbonates
@@ -908,25 +926,32 @@ def longshore_spit():
     bay = 1 / (1 + np.exp(-(YK - 6.2) / 0.4))              # 0 south, 1 bay
     z = natural_shelf(22, coast=5.0 - 3.5 * bay, land=10)
     return dict(
-        title='Longshore current at a coastal corner',
-        process='oblique swell from the east-south-east drives a current to '
-                'the north along a sandy coast; the coast steps back west '
-                'into a bay north of y = 6 km; no river, 3 ka. The waves, '
-                'the slope of the land and the time are assumed',
-        analog='Sandy Hook, New Jersey, where such a current feeds a spit',
-        check='Longshore current to the north, about 1 m/s in the 200 to 300 '
-              'm wide surf zone along both straight coasts (maps '
-              'WAVE_CUR_VX_MAP and WAVE_CUR_VY_MAP); almost none on the '
-              'oblique stretch between them, which lies in the lee of the '
-              'waves. The straight coasts stay within 0.25 km of their start, '
-              'because the bed starts from the beach profile of its sand. The '
-              'oblique stretch starts steeper than that; it flattens and goes '
-              'back by up to 0.3 km. The current does not carry sediment, so '
-              'no spit grows.',
+        title='Longshore spit at a coastal corner',
+        process='swell mostly from the east-south-east carries sand to the '
+                'north along a sandy coast; the coast steps back west into a '
+                'bay north of y = 6 km; no river, 0.6 ka. Waves of 1.5 m '
+                'from four directions for 5 % of the time. The waves, the '
+                'slope of the land and the time are assumed',
+        analog='Sandy Hook, New Jersey',
+        check='A free spit grows from the corner to the north, on the line of '
+              'the southern coast: 2.8 km long after 0.6 ka, about 4.7 m a '
+              'year (Sandy Hook: 27 m a year, with much sand added by '
+              'people). It is up to 14.5 m thick, 95 % sand, 200 to 300 m '
+              'wide, and closes off a bay in its lee. Its top is flat, at '
+              'the sea level: nothing is built above it, and parts that lie '
+              'a few millimetres to decimetres lower are drawn as water. '
+              'About 55 000 m3 of sand a year pass along the southern coast '
+              '(DRIFT_MAP), which stays within 0.1 km of its start because '
+              'sand comes in over the south edge as fast. After 0.8 ka the '
+              'spit would reach the edge of the grid. The current of the '
+              'waves is in the maps WAVE_CUR_VX_MAP and WAVE_CUR_VY_MAP.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
-        toml=_sed(CLASTIC, [0.0, 0.8, 0.2]) + _time(0.1, 30, 0) +
-        _disp(0.02) + _wave(120, 1.5, 9, 1.0, 0.1) + _wave_currents())
+        toml=_sed(CLASTIC, [0.0, 0.8, 0.2]) + _time(0.05, 12, 0) +
+        _disp(0.02) +
+        _wave_climate([[150, 1.5, 9, 0.01], [120, 1.5, 9, 0.025],
+                       [90, 1.5, 9, 0.01], [60, 1.5, 9, 0.005]]) +
+        _wave_currents() + DRIFT)
 
 
 def _sheet_flow(factor, sed, plume, smap, comment=''):
@@ -3314,10 +3339,10 @@ RIVERS = {
               'km2/a, sand 18 to 38 %; load set to the mud and sand that '
               'stay; in flood 4800 m3/s, 2 times the mean (assumed)'),
     'cuspate_wavefront': dict(
-        cell=100, time=8, flood_share=0.011,
-        rivers=[[80, 0, 0.0015, 0.0015]],
+        cell=100, time=1, flood_share=0.011,
+        rivers=[[400, 0, 0.0075, 0.0075]],
         basis='local river (assumed); the whole Sao Francisco would fill '
-              'this window in less than 1 ka; in flood 80 m3/s, 4 times '
+              'this window in less than 1 ka; in flood 400 m3/s, 4 times '
               'the mean (assumed)'),
     'tidal_funnel': dict(
         cell=1000, time=1, flood_share=0.15,
@@ -3327,7 +3352,7 @@ RIVERS = {
               '(Harris et al. 1993); the river brings that part; in flood '
               '8500 m3/s, 1.3 times the mean (assumed)'),
     'strandplain_drift': dict(
-        cell=100, time=6, flood_share=0.015,
+        cell=100, time=3, flood_share=0.015,
         rivers=[[160, 0, 0.003, 0.003]],
         basis='local river (assumed); the Rio Grande de Santiago has '
               'about 220 m3/s; in flood 160 m3/s, 4 times the mean '

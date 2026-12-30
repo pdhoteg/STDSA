@@ -56,6 +56,7 @@ struct ModelState {
   Grid wave_energy_y; // WAVE_ERGVY_MAP
   Grid current_x; // WAVE_CUR_VX_MAP: wave-induced current (m/s)
   Grid current_y; // WAVE_CUR_VY_MAP
+  Grid drift; // DRIFT_MAP: net sand carried along the coast (m3 a year)
   Grid wave_height; // WAVE_HEIGHT_MAP: significant wave height (m)
   Grid wave_orbital; // WAVE_ORBITAL_MAP: orbital velocity at the bed (m/s)
   Grid turbidity; // TURBIDITY_MAP (m/ka)

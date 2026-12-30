@@ -20,10 +20,13 @@ License
 
 #include "model/links/coast.h"
 
+#include <algorithm>
 #include <cmath>
+#include <set>
 
 #include "core/number_text.h"
 #include "processes/longshore_current.h"
+#include "processes/longshore_drift.h"
 #include "processes/shoreface.h"
 #include "processes/tides.h"
 #include "processes/wave_settings.h"
@@ -100,6 +103,8 @@ public:
       maps.push_back({"WAVE_CUR_VX_MAP", &ModelState::current_x});
       maps.push_back({"WAVE_CUR_VY_MAP", &ModelState::current_y});
     }
+    if (s_.in->longshore_drift.on)
+      maps.push_back({"DRIFT_MAP", &ModelState::drift});
     return maps;
   }
 
@@ -116,9 +121,21 @@ public:
     if (s_.in->wave_currents.on)
       text += "Longshore current (a map only): mixing " +
               numberText(s_.in->wave_currents.mixing) + "\n";
+    if (s_.in->longshore_drift.on) {
+      const double depth = s_.in->longshore_drift.active_depth;
+      text += "Longshore drift: depth of the moving shoreface " +
+              (depth > 0 ? numberText(depth) + " m"
+                         : std::string("from the heights of the waves")) +
+              "\n";
+      if (movingDirections() == 1)
+        text += "WARNING: [longshore_drift] with waves from one direction "
+                "only: where they come at a steep angle the coast can "
+                "become ragged, above all on cells much finer than 100 m; "
+                "give several directions with their shares of the time\n";
+    }
   }
 
-  bool run(const Pass& pass, ModelState& state, Volumes&,
+  bool run(const Pass& pass, ModelState& state, Volumes& volumes,
            std::string& error) override {
     if (!sea_->make(pass, state, error)) return false;
     makeMaps(state);
@@ -127,11 +144,40 @@ public:
     if (s_.in->wave_currents.on && pass.backward &&
         !makeCurrent(state, error))
       return false;
-    return moveSediment(pass, state, error);
+    return moveSediment(pass, state, volumes, error);
   }
 
-  void save(StateWriter& w) const override { w.put(next_increment_); }
-  void load(StateReader& r) override { r.get(next_increment_); }
+  void report(std::string& text) const override {
+    if (!s_.in->longshore_drift.on) return;
+    double waits = 0;
+    for (const double v : waiting_.volume) waits += v;
+    text += "Longshore drift: " + numberText(std::round(drift_in_)) +
+            " m3 came in over the edges and " +
+            numberText(std::round(drift_out_)) + " m3 left, " +
+            numberText(std::round(waits)) +
+            " m3 wait for room at the coast; at most " +
+            numberText(std::round(1000 * most_waiting_) / 10) +
+            " % of the sand of a pass waited\n";
+  }
+
+  void save(StateWriter& w) const override {
+    w.put(next_increment_);
+    w.put(waiting_.x);
+    w.put(waiting_.y);
+    w.put(waiting_.volume);
+    w.put(drift_in_);
+    w.put(drift_out_);
+    w.put(most_waiting_);
+  }
+  void load(StateReader& r) override {
+    r.get(next_increment_);
+    r.get(waiting_.x);
+    r.get(waiting_.y);
+    r.get(waiting_.volume);
+    r.get(drift_in_);
+    r.get(drift_out_);
+    r.get(most_waiting_);
+  }
 
 private:
   void makeMaps(ModelState& state) const {
@@ -168,8 +214,54 @@ private:
                             error);
   }
 
+  /// Directions of the waves that move sediment
+  std::size_t movingDirections() const {
+    std::set<double> all;
+    for (const WaveGroup& group : s_.in->wave.groups)
+      if (group.move_sediment)
+        for (const WaveCondition& c : group.sources)
+          if (c.height > 0 && c.share > 0) all.insert(c.azimuth);
+    return all.size();
+  }
+
+  /// Sand and gravel along the coast
+  bool moveAlong(const Pass& pass, ModelState& state,
+                 const std::vector<WaveCondition>& conditions,
+                 const std::vector<WaveFieldResult>& fields,
+                 Volumes& volumes, std::string& error) {
+    DriftSettings settings;
+    settings.cellside = s_.cellside();
+    settings.sea_level = sea_->seaLevel();
+    settings.active_depth = s_.in->longshore_drift.active_depth;
+    settings.diameter = s_.grains.class_diameter;
+    settings.settling = s_.grains.class_settling_waves;
+    settings.porosity = s_.grains.class_porosity;
+    const int types = state.strata.types();
+    std::vector<double> before(types, 0.0);
+    for (std::size_t i = 0; i < waiting_.volume.size(); ++i)
+      before[i % types] += waiting_.volume[i];
+    DriftReport report;
+    if (!moveAlongCoast(state.top, state.strata, pass.begin, pass.end,
+                        conditions, fields, settings, waiting_, state.drift,
+                        report, error))
+      return false;
+    // Waiting sand is outside the columns: what begins to wait has left them
+    for (int t = 0; t < types; ++t) {
+      const double more = report.waiting[t] - before[t];
+      volumes.brought[t] += report.in[t] + std::max(0.0, -more);
+      volumes.left[t] += report.out[t] + std::max(0.0, more);
+      drift_in_ += report.in[t];
+      drift_out_ += report.out[t];
+    }
+    most_waiting_ = std::max(most_waiting_, report.most_waiting);
+    if (state.stability)
+      state.stability->passes(Scheme::LongshoreDrift, report.increments,
+                              report.limit_reached);
+    return true;
+  }
+
   /// The conditions of the groups that move sediment, over the pass
-  bool moveSediment(const Pass& pass, ModelState& state,
+  bool moveSediment(const Pass& pass, ModelState& state, Volumes& volumes,
                     std::string& error) {
     std::vector<WaveCondition> conditions;
     std::vector<WaveFieldResult> some;
@@ -180,8 +272,15 @@ private:
       conditions.push_back(sea_->conditions()[i]);
       if (!all) some.push_back(sea_->fields()[i]);
     }
-    if (conditions.empty()) return true;
+    if (conditions.empty()) {
+      if (s_.in->longshore_drift.on)
+        state.drift.zeros(state.top.n_rows, state.top.n_cols);
+      return true;
+    }
     const std::vector<WaveFieldResult>& fields = all ? sea_->fields() : some;
+    if (s_.in->longshore_drift.on &&
+        !moveAlong(pass, state, conditions, fields, volumes, error))
+      return false;
 
     const Grains& grains = s_.grains;
     const double level = sea_->seaLevel();
@@ -218,6 +317,10 @@ private:
   const LinkSettings& s_;
   std::shared_ptr<WaveSea> sea_;
   double next_increment_ = 0;            // of the last pass, ka
+  // Longshore drift
+  WaitingSand waiting_;
+  double drift_in_ = 0, drift_out_ = 0;  // over the edges of the grid, m3
+  double most_waiting_ = 0;              // part of the sand moved in a pass
 };
 
 std::vector<double> asVector(const Vec& v) {
@@ -270,6 +373,16 @@ void checkCoast(SettingsCheck& c) {
       !checkCurrentSettings(!c.in.wave.groups.empty(),
                             c.in.wave_currents.mixing, error))
     c.faults.push_back(error);
+  if (c.in.longshore_drift.on) {
+    bool moves = false;
+    for (const WaveGroup& group : c.in.wave.groups)
+      moves = moves || group.move_sediment;
+    std::vector<double> diameter = asVector(c.in.sed_diameters);
+    for (double& d : diameter) d /= 1000.0;  // mm to m
+    if (!checkDriftSettings(moves, diameter,
+                            c.in.longshore_drift.active_depth, error))
+      c.faults.push_back(error);
+  }
   if (!checkSedimentWaveSettings(asVector(c.in.sed_roughness),
                                  asVector(c.in.sed_settling), c.classes,
                                  error))

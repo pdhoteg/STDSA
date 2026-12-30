@@ -17,8 +17,7 @@ License
     <https://www.gnu.org/licenses/> for details.
 
 Description
-    Longshore current. The sediment
-    it carries is routed in wave_routing.cxx.
+    Longshore current
 
     Current: for each component, -div(rho h nu_t grad V) + R V = G with
     R = sum tau rho (2/pi) c_f u_*, finite volumes on the faces between
