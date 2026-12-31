@@ -27,6 +27,7 @@ License
 #include "core/number_text.h"
 #include "processes/longshore_current.h"
 #include "processes/longshore_drift.h"
+#include "processes/overwash.h"
 #include "processes/shoreface.h"
 #include "processes/tides.h"
 #include "processes/wave_settings.h"
@@ -35,6 +36,10 @@ License
 namespace stdsa {
 
 namespace {
+
+/// Rise of the sea in a step (m) above which bars can drown because the step
+/// is too long
+const double kMostRise = 0.2;
 
 class TidesLink : public Link {
 public:
@@ -105,6 +110,9 @@ public:
     }
     if (s_.in->longshore_drift.on)
       maps.push_back({"DRIFT_MAP", &ModelState::drift});
+    if (s_.in->overwash.on)
+      maps.push_back({"OVERWASH_MAP", &ModelState::overwash, MapKind::sum, 0,
+                      true});
     return maps;
   }
 
@@ -133,6 +141,7 @@ public:
                 "become ragged, above all on cells much finer than 100 m; "
                 "give several directions with their shares of the time\n";
     }
+    if (s_.in->overwash.on) describeOverwash(text);
   }
 
   bool run(const Pass& pass, ModelState& state, Volumes& volumes,
@@ -158,6 +167,11 @@ public:
             " m3 wait for room at the coast; at most " +
             numberText(std::round(1000 * most_waiting_) / 10) +
             " % of the sand of a pass waited\n";
+    if (s_.in->overwash.on)
+      text += "Overwash: " + numberText(std::round(washed_)) +
+              " m3 washed over bars, " + numberText(std::round(freed_)) +
+              " m3 of finer grains set free; at most " +
+              numberText(std::round(most_bars_)) + " m of coast had bars\n";
   }
 
   void save(StateWriter& w) const override {
@@ -168,6 +182,10 @@ public:
     w.put(drift_in_);
     w.put(drift_out_);
     w.put(most_waiting_);
+    if (!s_.in->overwash.on) return;
+    w.put(washed_);
+    w.put(freed_);
+    w.put(most_bars_);
   }
   void load(StateReader& r) override {
     r.get(next_increment_);
@@ -177,6 +195,10 @@ public:
     r.get(drift_in_);
     r.get(drift_out_);
     r.get(most_waiting_);
+    if (!s_.in->overwash.on) return;
+    r.get(washed_);
+    r.get(freed_);
+    r.get(most_bars_);
   }
 
 private:
@@ -222,6 +244,61 @@ private:
         for (const WaveCondition& c : group.sources)
           if (c.height > 0 && c.share > 0) all.insert(c.azimuth);
     return all.size();
+  }
+
+  void describeOverwash(std::string& text) const {
+    const OverwashInput& o = s_.in->overwash;
+    text += "Overwash: bars narrower than " + numberText(o.width) +
+            " m, built up to " + numberText(o.crest_height) +
+            " m above the sea, at most " + numberText(o.rate) +
+            " m3 per m of coast and year\n";
+    if (2 * s_.cellside() > o.width)
+      text += "WARNING: [overwash] with cells wider than half of the "
+              "critical width: bars one cell wide can break where real ones "
+              "stand\n";
+    double rise = 0;
+    const double length = s_.in->step_duration;
+    for (int step = 1; step < s_.in->step_count; ++step) {
+      const double begin = s_.start + step * length;
+      rise = std::max(rise, s_.seaMean(begin, begin + length) -
+                                s_.seaMean(begin - length, begin));
+    }
+    if (rise > kMostRise)
+      text += "WARNING: [overwash] and a sea that rises by up to " +
+              numberText(std::round(100 * rise) / 100) +
+              " m in a step: bars can drown because the steps are too long; "
+              "keep the rise below " + numberText(kMostRise) + " m\n";
+  }
+
+  /// Sand over the bars
+  bool overwash(const Pass& pass, ModelState& state,
+                const std::vector<WaveCondition>& conditions,
+                Volumes& volumes, std::string& error) {
+    const OverwashInput& in = s_.in->overwash;
+    OverwashSettings settings;
+    settings.cellside = s_.cellside();
+    settings.sea_level = sea_->seaLevel();
+    settings.width = in.width;
+    settings.crest = in.crest_height;
+    settings.rate = in.rate;
+    settings.active_depth = s_.in->longshore_drift.active_depth;
+    settings.diameter = s_.grains.class_diameter;
+    settings.settling = s_.grains.class_settling_waves;
+    settings.porosity = s_.grains.class_porosity;
+    Grid thickness;
+    OverwashReport report;
+    if (!washOver(state.top, state.strata, pass.begin, pass.end, conditions,
+                  settings, waiting_, thickness, report, error))
+      return false;
+    state.overwash += thickness;
+    // Fine grains wait outside the columns until the drift lays them down
+    for (int t = 0; t < state.strata.types(); ++t) {
+      volumes.left[t] += report.freed[t];
+      washed_ += report.laid[t];
+      freed_ += report.freed[t];
+    }
+    most_bars_ = std::max(most_bars_, report.bars);
+    return true;
   }
 
   /// Sand and gravel along the coast
@@ -278,6 +355,9 @@ private:
       return true;
     }
     const std::vector<WaveFieldResult>& fields = all ? sea_->fields() : some;
+    if (s_.in->overwash.on &&
+        !overwash(pass, state, conditions, volumes, error))
+      return false;
     if (s_.in->longshore_drift.on &&
         !moveAlong(pass, state, conditions, fields, volumes, error))
       return false;
@@ -321,6 +401,9 @@ private:
   WaitingSand waiting_;
   double drift_in_ = 0, drift_out_ = 0;  // over the edges of the grid, m3
   double most_waiting_ = 0;              // part of the sand moved in a pass
+  // Overwash
+  double washed_ = 0, freed_ = 0;        // sand, and finer grains, m3
+  double most_bars_ = 0;                 // length of coast in a pass, m
 };
 
 std::vector<double> asVector(const Vec& v) {
@@ -382,6 +465,19 @@ void checkCoast(SettingsCheck& c) {
     if (!checkDriftSettings(moves, diameter,
                             c.in.longshore_drift.active_depth, error))
       c.faults.push_back(error);
+  }
+  if (c.in.overwash.on) {
+    const OverwashInput& o = c.in.overwash;
+    c.aboveZero("[overwash]", "width", o.width);
+    c.atLeastZero("[overwash]", "crest_height", o.crest_height);
+    c.aboveZero("[overwash]", "rate", o.rate);
+    if (!c.in.longshore_drift.on)
+      c.fault("[overwash]", "needs [longshore_drift]: waves carry sand along "
+                            "a bar as well as over it");
+    if (o.width > 0 && c.in.cellside > o.width)
+      c.fault("[overwash]", "needs cells no wider than width (" +
+                                numberText(o.width) +
+                                " m): wider ones cannot show a bar");
   }
   if (!checkSedimentWaveSettings(asVector(c.in.sed_roughness),
                                  asVector(c.in.sed_settling), c.classes,

@@ -6,7 +6,7 @@
 
 **Nearest analog.** Nayarit strandplain, Pacific coast of Mexico.
 
-**What to check.** The waves carry the river sand to the north: the coast north of the river mouths builds out 1.5 to 2.5 km in 3 ka, that near the south edge less than 1 km; 1.7 km on average, about 0.6 m a year (the dated ridges of the analog advanced 1.8 to 6 m a year). The new land in the north is a row of ridges with lagoons between them. The deposit (0.44 km3) is 31 % sand and up to 15 m thick. The last river mouth, at y = 2.7 km, still builds a narrow point into the sea, 3.5 km from the first coast. The place of single ridges and mouths depends on the smallest details of the start bed.
+**What to check.** The waves carry the river sand to the north: the coast north of the river mouths builds out 1.7 to 2.6 km in 3 ka, that near the south edge less than 1 km; 1.8 km on average, about 0.6 m a year (the dated ridges of the analog advanced 1.8 to 6 m a year). The new land in the north is a row of ridges with lagoons between them. The deposit (0.45 km3) is 32 % sand and up to 15 m thick. The last river mouth, at y = 3.7 km, still builds a narrow point into the sea, 3.8 km from the first coast. The place of single ridges and mouths depends on the smallest details of the start bed.
 
 Run (from the repository folder):
 

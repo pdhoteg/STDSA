@@ -57,6 +57,7 @@ Description
 
 #include "core/detmath.h"
 #include "processes/coast_line.h"
+#include "processes/coast_values.h"
 #include "processes/drift_law.h"
 #include "processes/shoreface.h"
 #include "processes/wave_physics.h"
@@ -66,40 +67,9 @@ namespace stdsa {
 
 namespace {
 
-// The coast is the contour this far below the sea level, m: under the flat
-// top of a beach that is filled up to the sea level
-const double kCoastDepth = 0.3;
-
-// A bed higher than this far below the sea level stops the waves, m
-const double kLeeDepth = 0.1;
-
-// Distance of the points and width of the smoothing, as parts of the width
-// of the shoreface; the least smoothing in cells. Choices
-const double kPointsPerWidth = 9.0;
-const double kSmoothPart = 1.0 / 3.0;
-const double kSmoothCells = 2.0;
-
-// Shorter coasts are left out, cells
-const double kLeastLine = 6.0;
-
-// The way that is looked at for land begins this far in front of a piece,
-// and this far from there toward the waves (cells), and ends at the size of
-// the grid or here (m)
-const double kLeeFront = 2.0;
-const double kLeeNearest = 3.0;
-const double kLeeFarthest = 20000.0;
-
 // The Gaussian that smooths the losses along the coast is cut at this many
 // standard deviations
 const double kLossReach = 4.0;
-
-// Reach of a point of the coast: in widths of the shoreface, at least in
-// cells
-const double kReachWidths = 1.5;
-const double kReachCells = 12.0;
-
-// Largest shift of the profile in one increment, cells
-const double kLargestShift = 3.0;
 
 // Depth of the active shoreface in mean significant heights (Roelvink et
 // al. 2020) and at least in breaker heights
@@ -472,16 +442,12 @@ private:
 
 bool CoastDrift::prepare(std::string& error) {
   const int classes = strata_.classes(), sources = strata_.sources();
-  double settling = 0.0;
-  int count = 0;
   place_.assign(types_, -1);
   for (int c = 0; c < classes; ++c) {
     const double d = settings_.diameter[c];
     if (d < kFinestDrift) {
       continue;
     }
-    settling += settlingSpeed(d, settings_.settling[c]);
-    ++count;
     for (int s = 0; s < sources; ++s) {
       place_[c * sources + s] = moved_++;
       type_.push_back(c * sources + s);
@@ -493,21 +459,14 @@ bool CoastDrift::prepare(std::string& error) {
   in_.assign(types_, Sum());
   out_.assign(types_, Sum());
   if (moved_ == 0 || conditions_.empty()) return true;
-  deanFactor_ = deanFactor(settling / count);
-
-  depth_ = settings_.active_depth;
-  if (!(depth_ > 0.0)) {
-    double mean = 0.0, shares = 0.0, breaker = 0.0;
-    for (const Condition& c : conditions_) {
-      mean += c.wave.share * c.wave.height;
-      shares += c.wave.share;
-      breaker = std::max(
-          breaker, breakerLine(c.wave.height, c.wave.period, 0.0).height);
-    }
-    depth_ = std::max(kDepthPerMean * mean / shares,
-                      kDepthPerBreaker * breaker);
-  }
-  width_ = dm::pow(depth_ / deanFactor_, kDeanInverse);
+  std::vector<WaveCondition> waves;
+  for (const Condition& c : conditions_) waves.push_back(c.wave);
+  const MovingShoreface moving =
+      movingShoreface(waves, settings_.diameter, settings_.settling,
+                      settings_.active_depth);
+  deanFactor_ = moving.factor;
+  depth_ = moving.depth;
+  width_ = moving.width;
   shift_ = kLargestShift * dx_;
   report_.depth = depth_;
   report_.width = width_;
@@ -813,7 +772,8 @@ void CoastDrift::lineRates(const CoastLine& line, LineWork& work) const {
       const Point& t = condition.travel;
       const double toward = -(t.x * normal.x + t.y * normal.y);
       if (!(toward > 0.0)) continue;
-      if (lee_.behindLand(front, -t, kLeeNearest * dx_, farthest)) continue;
+      if (lee_.behindLand(front, -t, kLeeNearest * dx_, farthest, &line))
+        continue;
       Incidence& one = all[static_cast<std::size_t>(j) * count + c];
       one.angle = dm::atan2(t.x * along.x + t.y * along.y, toward);
       one.loss = condition.held[held];
@@ -1886,6 +1846,39 @@ bool allFinite(const std::vector<double>& values) {
 }
 
 }  // namespace
+
+MovingShoreface movingShoreface(const std::vector<WaveCondition>& conditions,
+                                const std::vector<double>& diameter,
+                                const std::vector<double>& settling,
+                                double active_depth) {
+  MovingShoreface moving;
+  double speed = 0.0;
+  int count = 0;
+  for (std::size_t c = 0; c < diameter.size(); ++c) {
+    if (diameter[c] < kFinestDrift) continue;
+    speed += settlingSpeed(diameter[c], settling[c]);
+    ++count;
+  }
+  double mean = 0.0, shares = 0.0, breaker = 0.0;
+  bool waves = false;
+  for (const WaveCondition& c : conditions) {
+    if (!(c.height > 0.0) || !(c.share > 0.0)) continue;
+    waves = true;
+    if (active_depth > 0.0) break;
+    mean += c.share * c.height;
+    shares += c.share;
+    breaker =
+        std::max(breaker, breakerLine(c.height, c.period, 0.0).height);
+  }
+  if (count == 0 || !waves) return moving;
+  moving.factor = deanFactor(speed / count);
+  moving.depth = active_depth > 0.0
+                     ? active_depth
+                     : std::max(kDepthPerMean * mean / shares,
+                                kDepthPerBreaker * breaker);
+  moving.width = dm::pow(moving.depth / moving.factor, kDeanInverse);
+  return moving;
+}
 
 bool moveAlongCoast(Grid& top, Strata& strata, double begin, double end,
                     const std::vector<WaveCondition>& conditions,

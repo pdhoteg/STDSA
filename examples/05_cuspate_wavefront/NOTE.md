@@ -6,7 +6,7 @@
 
 **Nearest analog.** Sao Francisco delta, Brazil.
 
-**What to check.** A pointed delta: the shoreline builds out 2.1 km on average in 1 ka, 3.8 km at the river mouth (y = 5.5 km) and 1.6 to 1.8 km near the edges. Waves carry the river sand to both sides, up to 60 000 m3 a year in the last step (DRIFT_MAP), into ridges with lagoons between them. The lagoons stay open, as waves do not wash over the ridges here. The deposit (0.42 km3) is up to 15 m thick, 37 % sand. The place of single ridges and of the mouth depends on the smallest details of the start bed; the form and the volume do not. The steps of 50 years are needed: with 100 years the land grows by half as much again.
+**What to check.** A pointed delta: the shoreline builds out 2.1 km on average in 1 ka, 3.7 km at the river mouth (y = 4.1 km), 1.1 km near the south edge and 1.9 km near the north edge. Waves carry the river sand to both sides, up to 75 000 m3 a year in the last step (DRIFT_MAP), into ridges with lagoons between them. The lagoons stay open, as waves do not wash over the ridges here. The deposit (0.40 km3) is up to 15 m thick, 35 % sand. The place of single ridges and of the mouth depends on the smallest details of the start bed; the form and the volume do not. The steps of 50 years are needed: with 100 years about a quarter more new land forms.
 
 Run (from the repository folder):
 

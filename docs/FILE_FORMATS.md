@@ -93,6 +93,7 @@ and `nan` are not supported. A key given twice is an error.
 | `[[wave]]` `sources`, `time_curve`, `move_sediment` | waves from the open sea (section 4v): `sources` (required) rows: azimuth the waves come from (degrees clockwise from north), significant height Hs in deep water (m), peak period (s) and, optionally, the share of the time (above 0, at most 1; default 1). The shares of all rows of all groups add up to at most 1; the rest of the time is calm. `time_curve`: factor of the heights vs time. `move_sediment` (default true): the waves move each sediment type toward the profile at balance of its grain size (section 4v); false: they only give wave energy (growth, maps). The old keys `factor` and `sed_factor` are refused |
 | `[wave_currents]` `mixing` | longshore current driven by the waves, one table; needs `[[wave]]` (section 4v). `mixing`: constant M of the mixing by breaking waves, ν = M h (D_b/ρ)^(1/3) (Battjes 1975; default 0.5 after Goda 2006; 0: none). The result is a map of the current; sand along the coast comes with `[longshore_drift]`. The old keys `factor`, `sed_factor` and `max_depth` are refused |
 | `[longshore_drift]` `active_depth` | sand and gravel carried along the coast by the waves, one table, off when absent; needs `[[wave]]` with `move_sediment` and a sediment of at least 0.1 mm (section 4v). `active_depth` (m): depth to which the shoreface moves with the coast; absent or 0: from the heights of the waves |
+| `[overwash]` `width`, `crest_height`, `rate` | storm waves that wash sand over thin bars, one table, off when absent; needs `[longshore_drift]` and cells no wider than `width` (section 4v). `width` (m, default 200): critical width, wider bars stay as they are; `crest_height` (m, default 2): height above the sea to which the top of a bar is built; `rate` (m³ per m of coast and year, default 5): greatest amount washed over |
 | `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sand of 0.25 mm, and of a class with diameter d (mm) 0.25 / max(d, 0.1) times as much, as in the law of Engelund and Hansen (1967) at the same flow (0.1 mm is a chosen limit), eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length`, `grain_density` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it, and buried again it compacts further only below the greatest depth it has had. `grain_density` (kg/m3, one value or one per sediment, default 2650) gives the weight of the deposits, grains and pores full of water, for `[flexure]` and `[salt]`. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
@@ -1533,7 +1534,7 @@ smooth river mouths can form. It is off without the table.
 | grains | classes of 0.1 mm and coarser, each with its share in the shoreface. Finer grains that a retreat sets free settle in deeper water |
 | growth | what comes in minus what goes out moves the whole shoreface, down to `active_depth`, seaward or landward: D_c ∂n/∂t = −∂Q/∂s |
 | lee | a stretch behind other land gets no waves of the directions that this land blocks |
-| edges | the coast goes on beyond the grid: sand comes in and leaves over the edges |
+| edges | the coast goes on beyond the grid in the direction that it has at the edge: sand comes in and leaves over the edges, and land beyond them shelters like land inside |
 | increments | implicit; the coast moves at most half a cell in each |
 
 ```toml
@@ -1556,15 +1557,62 @@ directions: with one direction at a steep angle the coast grows ragged (the
 log warns). Such coasts are unstable by nature, so the place of a single
 spit or bar can change with the smallest change of the start bed.
 
-Limits of the drift: no overwash, so thin spits and the lagoons behind them
-stay; no tidal inlets; no bending of the waves around the tip of a spit; one
-profile for the whole shoreface.
+Limits of the drift: no tidal inlets; no bending of the waves around the tip
+of a spit; one profile for the whole shoreface. Keep the waves mostly within
+about 40° of straight onto the coast: with waves of 45° and more from both
+sides small bumps grow by themselves, and the smallest change of the start
+bed changes the result by metres.
+
+**Sand over thin bars.** With the table `[overwash]` storm waves carry sand
+from the beach of a thin bar over its top into the water behind it. The bar
+is built up above the sea and moves landward as the sea rises; without it a
+bar drowns where it stands. It is off without the table.
+
+| Part | Law |
+|---|---|
+| bar | a stretch of open coast with water within `width` behind it. A mainland coast has no overwash |
+| room R | the volume missing behind the coast up to `width`, m³ per m: up to `crest_height` above the sea, rising to it over the first cell |
+| amount | q = `rate` · e · min(1, R / V₀), V₀ = 2 m · `width`; e is the part of the wave energy that reaches the stretch. The law of the missing volume follows Nienhuis and Lorenzo-Trueba (2019) |
+| cut | the shoreface moves landward with the shape it has, down to the depth of the drift, by as much as the amount needs. Rock is not cut |
+| deposit | nearest room first, with the mix of the cut. Grains finer than 0.1 mm settle in deeper water |
+
+```toml
+[overwash]
+# width = 200        # m: wider bars stay as they are
+# crest_height = 2   # m above the sea: height of the top of a bar
+# rate = 5           # m3 per m of coast and year: greatest amount
+```
+
+The values above are the defaults. `rate` is near the mean of three storm
+deposits at Martha's Vineyard, USA (2.4 to 8.5; Carruthers et al. 2013): one
+coast, good to a factor of 2 or 3. One rate stands for all storms; it does
+not follow from the wave heights. `crest_height` is from Nienhuis and
+Lorenzo-Trueba (2019), `width` a common value of such models. The law is not
+yet confirmed by an independent coast: in example 63 (Metompkin Island,
+Virginia) the bar stands as in nature but moves landward 2 to 4 times too
+slowly, with a `rate` of 5 and of 10.
+
+`OVERWASH_MAP` gives the thickness washed over in each step (m). The log ends
+with the volumes and the greatest length of coast that had bars.
+
+**Cells and steps.** Use cells of a quarter to a half of `width`: 50 to 100 m
+with the default. How far a bar moves depends on the cells: in a test over 1200
+years with the sea rising 3 mm a year some 20 % farther on 100 m cells than on
+50 m cells. On cells of 50 m and less small differences along an even coast
+grow, so that the coast becomes a little uneven and draws in sand over the
+edges; cells of 25 m and less are not reliable for this.
+The sea must not rise by more than 0.2 m in a step (the log warns). A thin
+bar of the start bed that lies at an angle to the grid should stand at least
+0.5 m above the sea; a lower one lets waves through until it is built up.
+
+Limits of the overwash: no breaches and tidal inlets, no dunes and plants, no
+single storms. It reaches only `width` far, so it does not fill wide lagoons.
 
 **The start surface.** Waves fill a shelf that is shallower than the profile
 at balance, and the shoreline then advances by kilometres without a river.
 Start from a natural profile (example 05) unless this is wanted.
 
-Examples: 05, 07 (rivers and drift), 22 (spit, current), 08 to 11 (growth only).
+Examples: 05, 07 (rivers and drift), 22 (spit, current), 63 (overwash), 08 to 11 (growth only).
 
 ## 4w. Rivers and lakes
 
@@ -1708,6 +1756,7 @@ SED1 = ... SEDn = ...
 [WAVE_HEIGHT_MAP, WAVE_ORBITAL_MAP]                         ! with waves: Hs (m), orbital velocity at the bed (m/s)
 [WAVE_CUR_VX_MAP, WAVE_CUR_VY_MAP]                          ! with wave currents (m/s)
 [DRIFT_MAP]                                                 ! with longshore drift (m3 a year)
+[OVERWASH_MAP]                                              ! with overwash (m washed over bars)
 [SFLOW_DISCHARGE_MAP, SFLOW_DEPTH_MAP]                      ! with sheet flow (m3/s, m)
 [TURBIDITY_MAP]                                             ! with a clarity_curve (m/ka)
 [PELAGIC_MAP]                                               ! with pelagic rain (m)

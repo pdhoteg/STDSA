@@ -20,6 +20,7 @@ stratigraphy that can be cut, mapped and exported.
 | Waves | waves from offshore with shoaling, refraction, breaking and bed friction; each grain size moves toward its own natural beach profile, so shorefaces build out or retreat and sort |
 | Wave currents | maps of the longshore current driven by waves breaking at an angle to the shore |
 | Longshore drift | sand and gravel carried along the coast by the waves: spits, one-sided deltas and straightened coasts; volumes close per grain class |
+| Overwash | storm waves carry sand over thin bars into the water behind them, so that a barrier stays above a rising sea and moves landward |
 | Sheet flow | unconfined flow from source areas spreading downhill: erosion, sorted deposition, and a sediment plume where it reaches the sea |
 | Tides | currents from the tidal prism draining through estuaries and bays: channels scoured to fit the prism, sand kept near the channels and mud settling on the flats; peak velocity map |
 | Stream power | rivers fed by rain on all the land, cutting valleys into rising ground (detachment-limited incision, solved implicitly) and carrying the debris to fans, lakes and the sea; orographic rain (more with height and on slopes facing the wind) |
@@ -263,14 +264,14 @@ writes the best fit to `best.csv`. See section 7 of
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 62 runs, one for each classic
+[`examples/`](examples/README.md) holds 63 runs, one for each classic
 depositional setting, each with its nearest real-world analog and what to
 check:
 
 | Group | Examples |
 |---|---|
 | Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · large river on a flood plain · sheetflood fan delta · armoured gravel bed |
-| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore spit · compacting mud delta |
+| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore spit · barrier coast in a rising sea · compacting mud delta |
 | Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas · karstified platform · carbonate factory ramp · cemented platform top |
 | Deep water | basin-floor turbidite fan · gullied slope · fan-delta collapse · pelagic drape and CCD · silled-basin source rock |
 | Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp rift · flexural sag delta · offset fan belt · listric rollover delta · blind thrust fold · footwall uplift gulf · fault-bend piggy-back basin · detachment fold growth strata · thrust range and foreland · thrust-load foredeep · orographic range rain · critical-taper wedge · trishear folded layers · thrust stack · salt withdrawal minibasins · backstripped shelf margin |
@@ -336,7 +337,7 @@ src/
                       ParaView, NetCDF, GRDECL,
                       ZMAP+/CPS-3 and CSV/XYZ export,
                       SEG-Y and LAS files
-examples/             62 example runs and their scripts
+examples/             63 example runs and their scripts
 tests/                ctest script and unit tests
 docs/
   USER_MANUAL.md      worked examples of every process and regime

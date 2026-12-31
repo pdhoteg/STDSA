@@ -159,6 +159,7 @@ struct ModelInput {
   WaveInput wave;
   WaveCurrentInput wave_currents;
   LongshoreDriftInput longshore_drift;
+  OverwashInput overwash;
   std::vector<Movement> tect; // [[tectonics]] groups
   FaultInput fault;
   ThrustSequenceInput thrust_seq;

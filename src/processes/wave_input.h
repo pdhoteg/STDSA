@@ -55,4 +55,12 @@ struct LongshoreDriftInput {
   double active_depth = 0; // m; 0: from the heights of the waves
 };
 
+/// [overwash]
+struct OverwashInput {
+  bool on = false; // The table is given
+  double width = 200; // Critical width of a bar (m)
+  double crest_height = 2; // Greatest height of its top above the sea (m)
+  double rate = 5; // Greatest amount (m3 per m of coast and year)
+};
+
 } // namespace stdsa

@@ -139,12 +139,19 @@ void losses0() { straightLosses(0.0); }
 void losses20() { straightLosses(20.0); }
 void losses45() { straightLosses(45.0); }
 
+/// Waves so oblique that a straight coast is unstable. The end of a coast
+/// that meets the edges of the grid at an angle must not set it off.
 void straightSteep() {
-  std::printf("only reported:\n");
   double all, inner;
-  for (const bool losses : {false, true})
-    for (double turn : {0.0, 20.0, 45.0})
+  for (const bool losses : {false, true}) {
+    for (double turn : {0.0, 20.0, 45.0}) {
       straightChange(turn, 60.0, losses, all, inner);
+      if (turn == 45.0 && !losses)
+        test::atMost("largest change away from the edges, m", inner, 1e-3);
+      else
+        std::printf("  only reported\n");
+    }
+  }
 }
 
 DriftLaw lawOfTests() {

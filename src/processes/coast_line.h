@@ -107,9 +107,14 @@ public:
 
   /// True if land lies on the way from `place` toward the unit vector
   /// `toward`, between the distances `nearest` and `farthest` (m). The way
-  /// is looked at every half cell. Outside the grid there is no land.
+  /// is looked at every half cell. `line` is the coast that the place belongs
+  /// to. Beyond the edges of the grid an open coast goes on in the direction
+  /// that it has at its end: a place outside has the bed that lies in this
+  /// direction from it, at the edge of the grid. Where nothing of the grid
+  /// lies there, and without an open line of at least 4 points, it has the
+  /// bed of the nearest place on the edge.
   bool behindLand(const Point& place, const Point& toward, double nearest,
-                  double farthest) const;
+                  double farthest, const CoastLine* line = nullptr) const;
 
 private:
   const Grid* top_ = nullptr;

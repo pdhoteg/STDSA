@@ -461,8 +461,10 @@ profile: coarse grains keep a steeper shoreface than fine ones
 `[wave_currents]` adds maps of the current that waves drive along the shore
 when they break at an angle. `[longshore_drift]` lets the waves carry sand
 along the coast, so that spits and one-sided deltas can grow.
-None of these needs a tuning factor: they follow from the height, period
-and direction of the waves and from the grains (FILE_FORMATS section 4v).
+`[overwash]` lets storm waves wash sand over thin bars.
+Waves, currents and drift need no tuning factor: they follow from the height,
+period and direction of the waves and from the grains (FILE_FORMATS section
+4v).
 
 **Example 05_cuspate_wavefront** (a wave-dominated delta):
 
@@ -489,6 +491,18 @@ river brings. Use several directions; with one direction the coast can
 become ragged, and the log warns. Keep a river mouth some kilometres away
 from the edges of the grid: a delta that reaches an edge draws sand in over
 it. Check the result with steps half as long.
+
+**Bars in a rising sea.** A thin bar drowns when the sea rises, unless storm
+waves wash sand over it. Add an empty table `[overwash]` next to
+`[longshore_drift]`: bars narrower than 200 m are then built up to 2 m above
+the sea and move landward, with at most 5 m³ per metre of coast and year.
+- Use cells of 50 to 100 m and steps in which the sea rises by less than
+  0.2 m.
+- Keep the waves mostly within about 40° of straight onto the coast.
+- The amount is measured on one coast only: try half and twice the `rate`.
+- The bar may move too slowly. In example 63_barrier_retreat it moves 1 km in
+  4600 years; its analog, Metompkin Island in Virginia, is taken to have moved
+  about 4 km, and at least 2 km.
 
 **The start surface matters.** Waves fill a shelf that is shallower than the
 beach profile of its sand, and the shoreline then advances by kilometres
@@ -1710,7 +1724,7 @@ course also in the place of a channel. The stored results come from macOS.
 |---|---|
 | Dispersion, rivers | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel, 62 armoured gravel bed |
 | Turbidity currents | 13 basin-floor lobe, 14 gullied slope |
-| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit |
+| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit, 63 barrier coast in a rising sea |
 | Sheet flow | 23 sheetflood fan delta, 40 fan-delta collapse |
 | Tides | 42 macrotidal estuary, 56 ria stability control |
 | Carbonate growth | 08 ooid ramp, 09 windward rim, 10 lagoon ring, 11 reef versus river, 12 pinnacle field, 24 reef gap fans, 48 carbonate factory ramp |

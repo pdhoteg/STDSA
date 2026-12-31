@@ -612,6 +612,7 @@ private:
   bool readThermal(const Value& v);
   bool readWaveCurrents(const Value& v);
   bool readLongshoreDrift(const Value& v);
+  bool readOverwash(const Value& v);
   bool readCompaction(const Value& v);
   bool readBackstrip(const Value& v);
   bool readSynthetic(const Value& root);
@@ -639,7 +640,7 @@ bool RunReader::read(Value root) {
     "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
     "synthetic", "seismic", "depth_migration", "well", "provenance", "facies", "checkpoint",
     "stability", "budget", "sequence",
-    "wave_currents", "longshore_drift", "compaction", "dispersion", "growth",
+    "wave_currents", "longshore_drift", "overwash", "compaction", "dispersion", "growth",
     "channel", "turbidity_current", "wave", "tectonics", "fault",
     "sheet_flow", "tide"};
   if (!checkKeys(root, "", known))
@@ -807,6 +808,8 @@ bool RunReader::readRun(const Value& root) {
   if ((v = root.find("wave_currents")) && !readWaveCurrents(*v))
     return false;
   if ((v = root.find("longshore_drift")) && !readLongshoreDrift(*v))
+    return false;
+  if ((v = root.find("overwash")) && !readOverwash(*v))
     return false;
   if ((v = root.find("compaction")) && !readCompaction(*v))
     return false;
@@ -1395,6 +1398,22 @@ bool RunReader::readLongshoreDrift(const Value& v) {
   d.on = true;
   const Value* x = t.find("active_depth");
   return !x || number(*x, "[longshore_drift] active_depth", d.active_depth);
+}
+
+bool RunReader::readOverwash(const Value& v) {
+  Value t;
+  if (!single(v, "overwash", {"width", "crest_height", "rate"}, t))
+    return false;
+  OverwashInput& o = in_.overwash;
+  o.on = true;
+  const Value* x = t.find("width");
+  if (x && !number(*x, "[overwash] width", o.width))
+    return false;
+  x = t.find("crest_height");
+  if (x && !number(*x, "[overwash] crest_height", o.crest_height))
+    return false;
+  x = t.find("rate");
+  return !x || number(*x, "[overwash] rate", o.rate);
 }
 
 bool RunReader::readCompaction(const Value& v) {

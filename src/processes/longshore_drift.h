@@ -57,6 +57,21 @@ struct DriftSettings {
   bool closed_edges = false;             // true: no sand over the edges
 };
 
+/// The part of the bed that moves with the coast
+struct MovingShoreface {
+  double factor = 0;   // A of Dean's profile, m^(1/3)
+  double depth = 0;    // down to which the shoreface moves, m
+  double width = 0;    // from the shore to this depth on the profile, m
+};
+
+/// The moving shoreface for the given waves and grains. `diameter`,
+/// `settling` and `active_depth` are as in DriftSettings. All values are 0
+/// without waves or without sand and gravel.
+MovingShoreface movingShoreface(const std::vector<WaveCondition>& conditions,
+                                const std::vector<double>& diameter,
+                                const std::vector<double>& settling,
+                                double active_depth);
+
 /// Sediment that found no room yet, fine grains included. It is kept between
 /// passes and has to be saved with the state. A negative volume is owed to
 /// the coast.

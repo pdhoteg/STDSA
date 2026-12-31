@@ -7,7 +7,7 @@
 
 Each example folder gets run.toml, maps/*.grid, curves/*.toml and NOTE.md.
 All examples use the same grid: 160 x 100 nodes, 100 m cells (16 x 10 km;
-larger cells where RIVERS says so), x west to east, y south to north. Unless stated, land is in the west and the
+larger cells where RIVERS says so, 50 m in 63), x west to east, y south to north. Unless stated, land is in the west and the
 basin in the east. Run from the repository folder:
 
     build/STDSA examples/<name>/run.toml
@@ -403,16 +403,17 @@ def cuspate_wavefront():
                 'beach profile above 10 m of water is an assumption',
         analog='Sao Francisco delta, Brazil',
         check='A pointed delta: the shoreline builds out 2.1 km on average '
-              'in 1 ka, 3.8 km at the river mouth (y = 5.5 km) and 1.6 to '
-              '1.8 km near the edges. Waves carry the river sand to both '
-              'sides, up to 60 000 m3 a year in the last step (DRIFT_MAP), '
+              'in 1 ka, 3.7 km at the river mouth (y = 4.1 km), 1.1 km near '
+              'the south edge and 1.9 km near the north edge. Waves carry '
+              'the river sand to both '
+              'sides, up to 75 000 m3 a year in the last step (DRIFT_MAP), '
               'into ridges with lagoons between them. The lagoons stay open, '
-              'as waves do not wash over the ridges here. The deposit (0.42 '
-              'km3) is up to 15 m thick, 37 % sand. The place of single '
+              'as waves do not wash over the ridges here. The deposit (0.40 '
+              'km3) is up to 15 m thick, 35 % sand. The place of single '
               'ridges and of the mouth depends on the smallest details of '
               'the start bed; the form and the volume do not. The steps of '
-              '50 years are needed: with 100 years the land grows by half as '
-              'much again.',
+              '50 years are needed: with 100 years about a quarter more new '
+              'land forms.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.05, 20, 0) +
@@ -470,13 +471,13 @@ def strandplain_drift():
                 'analog were found',
         analog='Nayarit strandplain, Pacific coast of Mexico',
         check='The waves carry the river sand to the north: the coast north '
-              'of the river mouths builds out 1.5 to 2.5 km in 3 ka, that '
-              'near the south edge less than 1 km; 1.7 km on average, about '
+              'of the river mouths builds out 1.7 to 2.6 km in 3 ka, that '
+              'near the south edge less than 1 km; 1.8 km on average, about '
               '0.6 m a year (the dated ridges of the analog advanced 1.8 to '
               '6 m a year). The new land in the north is a row of ridges '
-              'with lagoons between them. The deposit (0.44 km3) is 31 % '
-              'sand and up to 15 m thick. The last river mouth, at y = 2.7 '
-              'km, still builds a narrow point into the sea, 3.5 km from the '
+              'with lagoons between them. The deposit (0.45 km3) is 32 % '
+              'sand and up to 15 m thick. The last river mouth, at y = 3.7 '
+              'km, still builds a narrow point into the sea, 3.8 km from the '
               'first coast. The place of single ridges and mouths depends on '
               'the smallest details of the start bed.',
         maps={'bathymetry': ('BATHYMETRY', z)},
@@ -3264,6 +3265,62 @@ def pinnacle_depth_imaging():
         '[[well]]\nname = "W2_ramp"\nx = 9500\ny = 5000\n')
 
 
+@example
+def barrier_retreat():
+    # A bar 200 m wide and 1 m high at x = 5.5 km; seaward the beach profile
+    # to 6.5 m of water, then the plane of the ground, which falls 1.65 m per
+    # km; behind the bar the ground rises landward at the same slope
+    cell, shore, slope = 50, 5500, 1.65e-3
+    x = X * cell / CS - shore                          # m, seaward
+    a = 0.067 * 2.874 ** 0.44                          # as in natural_shelf
+    y = np.maximum(x, 0)
+    toe = (6.5 / a) ** 1.5
+    sea = -np.where(y < toe, a * y ** (2 / 3), 6.5 + (y - toe) * slope)
+    back = -0.6 + slope * (-200 - x) + noise(0.03, 63, 4)
+    z = np.where(x >= 0, sea, np.where(x > -200, 1.0, back))
+    return dict(
+        title='Barrier coast in a rising sea',
+        process='a thin sandy bar with a lagoon behind it; the sea rises '
+                '1.44 mm a year for 4.6 ka, 6.6 m in all, as peat below the '
+                'lagoon of the analog shows. Storm waves wash sand over the '
+                'bar. The slope of the ground (1.65 m per km) and the depth '
+                'of the shoreface (6.5 m) are those of the analog; waves of '
+                '0.72 m give this depth. The period, the directions and the '
+                'share of the time of the waves (10 %) and the 30 % sand of '
+                'the ground are assumed. Mud settles in the lagoon, at most '
+                '1.6 mm a year',
+        analog='Metompkin Island, Virginia, USA (Brenner, thesis, Virginia '
+               'Coast Reserve)',
+        check='The bar stands along the whole coast to the end, about 180 m'
+              ' wide and 2 m high, and moves 0.9 to 1.05 km landward in 4.6'
+              ' ka (0.22 m a year); the shore of the mainland moves 4 km. '
+              '**This bar is too slow.** The analog is taken to have moved '
+              'about 4 km in the same time, and at least 2 km (Brenner). '
+              'Twice the overwash rate changes the way by less than 5 % in '
+              'trial runs, so the rate is not the cause. Likely causes, not'
+              ' tested one by one: 2 to 5 m of mud and sand stay on the '
+              'shelf in front of the bar, there are no tidal inlets, and '
+              'the lagoon gets 2.3 m deep behind the bar (analog: 0.4 m). '
+              'Without the table [overwash] only narrow, ragged remains of '
+              'the bar are left at about the sea level. OVERWASH_MAP shows '
+              'the sand washed over in each step. The sea rises 0.07 m in a'
+              ' step; above 0.2 m the log warns.',
+        cell=cell,
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={'sealevel': ([[0, 0], [4.6, 6.624]],
+                             'sea level (time ka, m): 1.44 mm a year')},
+        toml=_sed([0.25, 0.02], [0.3, 0.7]) + _time(0.05, 92, 0, 'sealevel') +
+        _wave_climate([[70, 0.72, 9, 0.05], [110, 0.72, 9, 0.05]]) + DRIFT +
+        '[overwash]  # width 200 m, crest 2 m, at most 5 m3 per m and year\n'
+        '[pelagic]  # mud that settles in the lagoon\n'
+        'rate = 0\ncomposition = [0, 1]\n'
+        'hemipelagic = 1.6  # m/ka at the shore\n'
+        'hemipelagic_composition = [0, 1]\n'
+        'shore_length = 1000  # m\n'
+        'min_depth = 0.4  # m, the depth of the lagoon of the analog\n'
+        'full_depth = 0.8  # m\n')
+
+
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
          'strandplain_drift', 'ooid_ramp', 'windward_rim', 'lagoon_ring',
@@ -3290,11 +3347,12 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'gulf_rift_checkpoints', 'ria_stability_control',
          'deltaic_reservoir_export', 'shelf_sediment_budget',
          'imported_fault_interpretation', 'shelf_systems_tracts',
-         'pinnacle_depth_imaging']
+         'pinnacle_depth_imaging', 'barrier_retreat']
 
 
 def folder(i, name):
-    return f'{i + 1:02d}_{name}'
+    # The inputs of 62 are kept as they are, not made here
+    return f'{i + 1 + (i >= 61):02d}_{name}'
 
 
 # ------------------------------------------------- rivers, box and time

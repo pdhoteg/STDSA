@@ -416,35 +416,119 @@ void LeeFinder::set(const Grid& top, double cellside, double level) {
   }
 }
 
+namespace {
+
+/// True if a coordinate that is held within the grid, in cells, does not
+/// change on a way in the given direction
+bool staysAt(double at, double toward, int count) {
+  return toward == 0.0 || (toward < 0.0 && at <= 0.0) ||
+         (toward > 0.0 && at >= count - 1.0);
+}
+
+/// How an open coast goes on beyond the edges of a grid
+class CoastBeyond {
+public:
+  CoastBeyond(const CoastLine* line, double cellside, int nx, int ny)
+      : right_(cellside * (nx - 1.0)), upper_(cellside * (ny - 1.0)) {
+    if (!line || line->closed || line->size() < kDirectionPoints + 1) return;
+    const int last = line->size() - 1;
+    ends_[0] = line->points[0];
+    ends_[1] = line->points[last];
+    ways_[0] = ends_[0] - line->points[kDirectionPoints];
+    ways_[1] = ends_[1] - line->points[last - kDirectionPoints];
+    for (Point& way : ways_) {
+      const double size = length(way);
+      if (size > 0.0) way /= size;
+    }
+    open_ = true;
+  }
+
+  bool open() const { return open_; }
+  bool outside(const Point& p) const {
+    return p.x < 0.0 || p.y < 0.0 || p.x > right_ || p.y > upper_;
+  }
+
+  /// Moves a place outside the grid along the coast of the nearer end, by
+  /// the shortest way that brings it into the grid. False if none does
+  bool bringIn(Point& p) const {
+    const Point a = p - ends_[0], b = p - ends_[1];
+    const bool first = a.x * a.x + a.y * a.y <=
+                       (b.x * b.x + b.y * b.y) * (1.0 + kEqual);
+    const Point& way = ways_[first ? 0 : 1];
+    // The part of the way that lies in the grid
+    double from = -std::numeric_limits<double>::infinity(), to = -from;
+    if (!within(p.x, way.x, right_, from, to) ||
+        !within(p.y, way.y, upper_, from, to) || from > to)
+      return false;
+    p += way * (from > 0.0 ? from : to);
+    return true;
+  }
+
+private:
+  // The direction at an end is that from the point this many points on
+  static const int kDirectionPoints = 3;
+
+  /// Narrows the part of a way on which a coordinate lies in the grid
+  static bool within(double at, double way, double most, double& from,
+                     double& to) {
+    if (way == 0.0) return at >= 0.0 && at <= most;
+    const double a = (0.0 - at) / way, b = (most - at) / way;
+    from = std::max(from, std::min(a, b));
+    to = std::min(to, std::max(a, b));
+    return true;
+  }
+
+  const double right_, upper_;   // edges of the grid, m
+  bool open_ = false;
+  Point ends_[2], ways_[2];
+};
+
+}  // namespace
+
 bool LeeFinder::behindLand(const Point& place, const Point& toward,
-                           double nearest, double farthest) const {
+                           double nearest, double farthest,
+                           const CoastLine* line) const {
   const int nx = static_cast<int>(top_->n_rows);
   const int ny = static_cast<int>(top_->n_cols);
+  const CoastBeyond beyond(line, cellside_, nx, ny);
   const double step = 0.5 * cellside_;
   const long last = static_cast<long>(std::floor((farthest - nearest) / step));
+  const auto at = [&](long k) {
+    return place + toward * (nearest + step * k);
+  };
   for (long k = 0; k <= last;) {
-    const Point p = place + toward * (nearest + step * k);
-    const double x = p.x / cellside_, y = p.y / cellside_;
-    if (x < 0.0 || y < 0.0 || x > nx - 1.0 || y > ny - 1.0) {
-      // Outside the grid; the way can still enter it if it goes toward it
-      const bool leaves = (x < 0.0 && toward.x <= 0.0) ||
-                          (y < 0.0 && toward.y <= 0.0) ||
-                          (x > nx - 1.0 && toward.x >= 0.0) ||
-                          (y > ny - 1.0 && toward.y >= 0.0);
-      if (leaves) return false;
+    Point p = at(k);
+    const bool outside = beyond.open() && beyond.outside(p);
+    if (outside && beyond.bringIn(p)) {
+      if (bedAt(*top_, cellside_, p) > level_) return true;
       ++k;
       continue;
     }
+    // Outside the grid the nearest place on its edge counts. It moves no
+    // farther than the place on the way does, so the strides hold there too
+    const double x = std::min(std::max(p.x / cellside_, 0.0), nx - 1.0);
+    const double y = std::min(std::max(p.y / cellside_, 0.0), ny - 1.0);
+    // True if no further step changes the place that counts
+    const bool ends = !beyond.open() && staysAt(x, toward.x, nx) &&
+                      staysAt(y, toward.y, ny);
     const int ix = std::min(static_cast<int>(x), nx - 1);
     const int iy = std::min(static_cast<int>(y), ny - 1);
     const int away = away_[ix + static_cast<std::size_t>(iy) * nx];
     // The corners around a place r cells on lie less than r + 2 steps from
     // this node, so up to r = away - 2 none of them is land
     if (away > 2) {
-      k += 2 * static_cast<long>(away - 2);
+      if (ends) return false;
+      long stride = 2 * static_cast<long>(away - 2);
+      // With an open coast the strides hold only within the grid, where all
+      // places between two others lie
+      if (outside) stride = 1;
+      while (beyond.open() && stride > 1 && beyond.outside(at(k + stride)))
+        stride /= 2;
+      k += stride;
       continue;
     }
     if (bedAt(*top_, cellside_, p) > level_) return true;
+    if (ends) return false;
     ++k;
   }
   return false;

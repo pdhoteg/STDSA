@@ -1,0 +1,43 @@
+# Barrier coast in a rising sea
+# Analog: Metompkin Island, Virginia, USA (Brenner, thesis, Virginia Coast Reserve)
+# Run from the repository folder:
+#   build/STDSA examples/63_barrier_retreat/run.toml
+
+title = "Barrier coast in a rising sea"
+output = "examples/63_barrier_retreat/output/result.gridb"
+
+[grid]
+cellside = 50  # m
+
+[bathymetry]
+file = "examples/63_barrier_retreat/maps/bathymetry.grid"
+
+[sediments]
+diameters = [0.25, 0.02]  # mm
+base_fractions = [0.3, 0.7]
+
+[time]
+start = 0
+step_duration = 0.05  # ka
+step_count = 92  # 4.6 ka in all
+sealevel = 0  # m
+sealevel_curve = { include = "examples/63_barrier_retreat/curves/sealevel.toml" }
+
+[[wave]]
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [70, 0.72, 9, 0.05],
+  [110, 0.72, 9, 0.05],
+]
+
+[longshore_drift]
+
+[overwash]  # width 200 m, crest 2 m, at most 5 m3 per m and year
+
+[pelagic]  # mud that settles in the lagoon
+rate = 0
+composition = [0, 1]
+hemipelagic = 1.6  # m/ka at the shore
+hemipelagic_composition = [0, 1]
+shore_length = 1000  # m
+min_depth = 0.4  # m, the depth of the lagoon of the analog
+full_depth = 0.8  # m
