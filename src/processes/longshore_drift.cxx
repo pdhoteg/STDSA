@@ -26,7 +26,7 @@ Description
     - solve for the advance of all points together, and shorten the
       increment until none advances too far;
     - go along the lines downstream: no point gives more than it has and
-      gets;
+      gets, and of a given loss no more than what it has then;
     - cut where the coast retreats, then share out the grain types, again
       downstream, then lay down where it grows.
 
@@ -39,6 +39,12 @@ Description
     proportion to its share and to its mobility. So no type can become
     negative, a short increment gives the mix of the active layers, and a
     long one the mix that arrives.
+
+    Given balance: a gain arrives with the mix that the waves take from the
+    active layers of its point. A loss is taken from the mixture that is left
+    at the point when the drift has taken its part. Over both ends of an open
+    line goes one and the same flux, so that for the amounts the line is
+    joined to a ring; if one end cannot give it, the other gets less.
 
     Fine grains that a retreat sets free are kept in hand, each volume at the
     place of its point. At the end all of them settle together in the open
@@ -257,9 +263,13 @@ struct LineWork {
   int first = 0;                  // number of its first point among all
   std::vector<double> rate;       // m³/ka at the present bed, per piece
   std::vector<double> stiffness;  // its fall per radian of turning
+  // Per point, only with a given balance
+  std::vector<double> width;      // length of coast that it stands for, m
+  std::vector<double> exposed;    // part of it that the waves reach
   std::vector<double> advance;    // m, per point
   std::vector<double> wanted;     // volume of the increment, per piece
   std::vector<double> flux;       // the same after the limits of supply
+  double passing = 0;             // wanted over both ends, given balance
   double before = 0, after = 0;   // over the edges, at the first and at the
                                   // last point
   std::vector<double> typeFlux;   // positive, per piece and moving type
@@ -280,11 +290,15 @@ bool nothingLeft(const Waiting& one) {
 /// What lies on one point of the coast in an increment
 struct PointWork {
   double waiting = 0;               // sand and gravel, sum
+  double given = 0;                 // by the given balance; negative: a loss
+  double unmet = 0;                 // part of it that could not be done
   double balance = 0;               // what it gains, or loses if negative
   std::vector<double> held;         // waiting here before, per type
   std::vector<double> freed;        // taken out by the retreat, per type
   std::vector<double> stock;        // active layers, per moving type
   bool wide = false;                // the stock includes the beach
+  std::vector<double> givenTypes;   // of the given gain or loss, positive,
+                                    // per moving type
   std::vector<double> gain;         // per moving type
   std::vector<double> taken, laid;  // per type
   std::vector<double> left;         // found no room, per type
@@ -346,6 +360,11 @@ private:
     bool lit = false;
   };
 
+  bool passesOn() const {
+    return settings_.balance_given && !settings_.closed_edges;
+  }
+  double endWidth(const CoastLine& line, bool last) const;
+  double givenVolume(const LineWork& work, int i, double span) const;
   bool moving(int type) const { return place_[type] >= 0; }
   int pointCount() const {
     return static_cast<int>(strips_.start.empty() ? 0
@@ -365,7 +384,7 @@ private:
   double solveAdvance(double span);
   void solveLine(const CoastLine& line, double span, LineWork& work) const;
   template <class Visit>
-  void downstream(const CoastLine& line, const std::vector<double>& flux,
+  void downstream(int n, bool closed, const std::vector<double>& flux,
                   double largest, Visit&& visit) const;
   void limitSupply(const CoastLine& line, LineWork& work);
   void shareTypes(const CoastLine& line, LineWork& work);
@@ -432,7 +451,8 @@ private:
   std::vector<Waiting> waiting_;   // sand and gravel
   std::vector<Waiting> fines_;     // in hand, where they were set free
 
-  std::vector<Sum> taken_, laid_, in_, out_;
+  std::vector<Sum> taken_, laid_, in_, out_, gained_, lost_;
+  Sum unmet_, exposed_;            // m of a cell; m of coast times ka
   std::vector<Sum> carriedX_, carriedY_;   // per node
   std::vector<double> nowX_, nowY_;
   std::vector<int> nowCount_, nowNodes_;
@@ -458,6 +478,8 @@ bool CoastDrift::prepare(std::string& error) {
   laid_.assign(types_, Sum());
   in_.assign(types_, Sum());
   out_.assign(types_, Sum());
+  gained_.assign(types_, Sum());
+  lost_.assign(types_, Sum());
   if (moved_ == 0 || conditions_.empty()) return true;
   std::vector<WaveCondition> waves;
   for (const Condition& c : conditions_) waves.push_back(c.wave);
@@ -781,6 +803,27 @@ void CoastDrift::lineRates(const CoastLine& line, LineWork& work) const {
     }
   }
 
+  if (settings_.balance_given) {
+    // A piece takes part if any condition reaches it, a point with the mean
+    // of the pieces beside it
+    const auto reached = [&](int j) {
+      const Incidence* one = &all[static_cast<std::size_t>(j) * count];
+      return std::any_of(one, one + count,
+                         [](const Incidence& w) { return w.lit; }) ? 0.5 : 0.0;
+    };
+    work.exposed.resize(n);
+    for (int i = 0; i < n; ++i) {
+      const int before = i > 0 ? i - 1 : line.closed ? pieces - 1 : 0;
+      const int after = i < pieces ? i : pieces - 1;
+      work.exposed[i] = reached(before) + reached(after);
+    }
+    work.width.assign(n, line.spacing);
+    if (passesOn() && !line.closed) {
+      work.width[0] = endWidth(line, false);
+      work.width[n - 1] = endWidth(line, true);
+    }
+  }
+
   work.rate.assign(pieces, 0.0);
   work.stiffness.assign(pieces, 0.0);
   for (int j = 0; j < pieces; ++j) {
@@ -823,9 +866,32 @@ void CoastDrift::findRates() {
     lineRates(lines_[l], works_[l]);
 }
 
+/// Length of coast that an end of an open line stands for, m: half the way to
+/// the next point, and outward to the side of the cell in which the line ends
+double CoastDrift::endWidth(const CoastLine& line, bool last) const {
+  const int n = line.size();
+  const Point way = last ? line.points[n - 1] - line.points[n - 2]
+                         : line.points[1] - line.points[0];
+  const double along = std::max(std::fabs(way.x), std::fabs(way.y));
+  const double slant = along > 0.0 ? dm::dotAbs(way) / along : 1.0;
+  return 0.5 * line.spacing + 0.5 * dx_ * slant;
+}
+
+/// Volume in m³ that point i of a line gains in `span` by the given balance,
+/// negative if it loses. A gain has the mix of the sand at the coast; where
+/// a whole line has none, nothing is gained.
+double CoastDrift::givenVolume(const LineWork& work, int i,
+                               double span) const {
+  const double b = settings_.sand_balance;
+  if (b > 0.0 && !(mean_[work.first + i] > 0.0)) return 0.0;
+  return span * kYearsPerKa * b * work.width[i] * work.exposed[i];
+}
+
 /// Advance n of the points of a line over `span`, implicit in the turning of
 /// the coast: D a n_i = -span (Q_i+1/2 - Q_i-1/2) with
-/// Q = rate - stiffness * (n_i+1 - n_i) / a
+/// Q = rate - stiffness * (n_i+1 - n_i) / a. With a given balance its volume
+/// is added, the mean rate of the line goes over both of its ends, and in
+/// place of the first a stands the length that belongs to the point.
 void CoastDrift::solveLine(const CoastLine& line, double span,
                            LineWork& work) const {
   const int n = line.size(), pieces = line.pieces();
@@ -833,13 +899,25 @@ void CoastDrift::solveLine(const CoastLine& line, double span,
   std::vector<double>& right = work.advance;
   std::vector<double> lower(n, 0.0), diagonal(n), upper(n, 0.0), room;
   right.assign(n, 0.0);
+  double mean = 0.0;
+  if (passesOn() && !line.closed) {
+    for (double q : work.rate) mean += q;
+    mean /= pieces;
+  }
+  work.passing = span * mean / area_;
   for (int i = 0; i < n; ++i) {
     const bool end = !line.closed && (i == 0 || i == n - 1);
-    // An end has a whole length too: half of it lies beyond the last node,
-    // where the cell of this node ends
-    diagonal[i] = depth_ * a;
-    // Over an open edge goes as much as through the last piece: no change
-    if (end && !settings_.closed_edges) continue;
+    // Without a balance an end has a whole length too: half of it lies beyond
+    // the last node, where the cell of this node ends
+    diagonal[i] = depth_ * (settings_.balance_given ? work.width[i] : a);
+    if (end && passesOn()) {
+      right[i] += i == 0 ? span * mean : -span * mean;
+    } else if (end && !settings_.closed_edges) {
+      // Over the edge goes as much as through the last piece: no change
+      continue;
+    }
+    if (settings_.balance_given)
+      right[i] += givenVolume(work, i, span);
     const int before = i > 0 ? i - 1 : line.closed ? pieces - 1 : -1;
     const int after = i < pieces ? i : -1;
     if (before >= 0) {
@@ -892,23 +970,23 @@ double CoastDrift::solveAdvance(double span) {
 
 // Going downstream -------------------------------------------------------
 
-/// Calls visit(i) for the points of a line so that all that brings sand to
+/// Calls visit(i) for the n points of a line so that all that brings sand to
 /// a point comes before it. `visit` sets what leaves the point and returns
 /// the largest change of it. Around a closed line on which the sand goes in
 /// a circle this is done again until the changes are small.
 template <class Visit>
-void CoastDrift::downstream(const CoastLine& line,
+void CoastDrift::downstream(int n, bool closed,
                             const std::vector<double>& flux, double largest,
                             Visit&& visit) const {
-  const int n = line.size(), pieces = line.pieces();
+  const int pieces = closed ? n : n - 1;
   const auto before = [&](int i) {
-    return i > 0 ? flux[i - 1] : line.closed ? flux[pieces - 1] : 0.0;
+    return i > 0 ? flux[i - 1] : closed ? flux[pieces - 1] : 0.0;
   };
   const auto after = [&](int i) { return i < pieces ? flux[i] : 0.0; };
   // Starts: points that nothing reaches from the side behind
   int rising = 0, falling = n - 1;
   bool circle = false;
-  if (line.closed) {
+  if (closed) {
     rising = falling = -1;
     for (int i = 0; i < n; ++i) {
       if (rising < 0 && !(before(i) > 0.0)) rising = i;
@@ -935,18 +1013,24 @@ void CoastDrift::downstream(const CoastLine& line,
 
 /// Cuts the fluxes to what the points have and get
 void CoastDrift::limitSupply(const CoastLine& line, LineWork& work) {
-  const int n = line.size(), pieces = line.pieces();
-  const bool open = !line.closed && !settings_.closed_edges;
+  const int n = line.size();
+  // One flux over both ends: it is a piece from the last point to the first
+  const bool joined = !line.closed && passesOn();
+  const bool ring = line.closed || joined;
+  const int pieces = ring ? n : n - 1;
+  const bool open = !ring && !settings_.closed_edges;
+  if (joined) work.wanted.push_back(work.passing);
   work.flux = work.wanted;
   work.before = work.after = 0.0;
   double largest = 0.0;
   for (double q : work.wanted) largest = std::max(largest, std::fabs(q));
   std::vector<double> stock(n, -1.0);  // found when it is needed
-  downstream(line, work.wanted, largest, [&](int i) {
+  downstream(n, ring, work.wanted, largest, [&](int i) {
     if (open && (i == 0 || i == n - 1)) return 0.0;  // gets what it gives
-    const int before = i > 0 ? i - 1 : line.closed ? pieces - 1 : -1;
+    const int before = i > 0 ? i - 1 : ring ? pieces - 1 : -1;
     const int after = i < pieces ? i : -1;
-    double gets = pointWork_[work.first + i].waiting, gives = 0.0;
+    const PointWork& point = pointWork_[work.first + i];
+    double gets = point.waiting + std::max(0.0, point.given), gives = 0.0;
     if (before >= 0) {
       gets += std::max(0.0, work.flux[before]);
       gives += std::max(0.0, -work.wanted[before]);
@@ -975,13 +1059,20 @@ void CoastDrift::limitSupply(const CoastLine& line, LineWork& work) {
     work.before = work.flux[0];
     work.after = work.flux[pieces - 1];
   }
+  if (joined) {
+    work.before = work.after = work.flux.back();
+    work.flux.pop_back();
+    work.wanted.pop_back();
+  }
   for (int i = 0; i < n; ++i) {
     const double from =
         i > 0 ? work.flux[i - 1] : line.closed ? work.flux[pieces - 1]
                                                : work.before;
-    const double to = i < pieces ? work.flux[i] : work.after;
+    const double to = i < line.pieces() ? work.flux[i] : work.after;
     PointWork& point = pointWork_[work.first + i];
     point.balance = (from - to) + point.waiting;
+    // How much of a loss there is sand for shows when the coast is cut
+    if (settings_.balance_given) point.balance += point.given;
   }
 }
 
@@ -992,7 +1083,8 @@ void CoastDrift::shareTypes(const CoastLine& line, LineWork& work) {
   work.typeFlux.assign(static_cast<std::size_t>(pieces) * m, 0.0);
   work.typeBefore.assign(m, 0.0);
   work.typeAfter.assign(m, 0.0);
-  // What comes over an edge has the mix that the waves take from the end
+  // What comes over an edge has the mix that the waves take from the end, and
+  // a given gain that which they take from its point
   const auto enter = [&](int i, double amount, std::vector<double>& types) {
     const int p = work.first + i;
     if (!(mean_[p] > 0.0)) return;
@@ -1002,6 +1094,11 @@ void CoastDrift::shareTypes(const CoastLine& line, LineWork& work) {
   };
   if (work.before > 0.0) enter(0, work.before, work.typeBefore);
   if (work.after < 0.0) enter(n - 1, -work.after, work.typeAfter);
+  for (int i = 0; settings_.balance_given && i < n; ++i) {
+    PointWork& point = pointWork_[work.first + i];
+    point.givenTypes.assign(m, 0.0);
+    if (point.given > 0.0) enter(i, point.given, point.givenTypes);
+  }
 
   double largest = 0.0;
   for (double q : work.flux) largest = std::max(largest, std::fabs(q));
@@ -1030,6 +1127,7 @@ void CoastDrift::shareTypes(const CoastLine& line, LineWork& work) {
     for (int k = 0; k < m; ++k) {
       there[k] = std::max(0.0, point.stock[k] + point.freed[type_[k]] +
                                    point.held[type_[k]]);
+      if (point.given > 0.0) there[k] += point.givenTypes[k];
       for (int side = 0; side < 2; ++side)
         if (away[side] < 0.0) there[k] += types[side][k];
     }
@@ -1047,7 +1145,7 @@ void CoastDrift::shareTypes(const CoastLine& line, LineWork& work) {
     }
     return change;
   };
-  downstream(line, work.flux, largest, visit);
+  downstream(n, line.closed, work.flux, largest, visit);
   // The ends that only pass sand on over the edge have not been visited
   if (!line.closed) {
     if (work.before < 0.0) visit(0);
@@ -1070,7 +1168,20 @@ void CoastDrift::shareTypes(const CoastLine& line, LineWork& work) {
       const double q = (from > 0.0 ? fromTypes[k] : -fromTypes[k]) -
                        (to > 0.0 ? toTypes[k] : -toTypes[k]);
       point.gain[k] = q + (point.freed[type_[k]] + point.held[type_[k]]);
+      if (point.given > 0.0) point.gain[k] += point.givenTypes[k];
     }
+    const double loss = -point.given - point.unmet;
+    if (!(loss > 0.0)) continue;
+    // Taken from the mixture that the drift leaves at the point
+    if (m == 1) {
+      point.givenTypes[0] = loss;
+    } else {
+      for (int k = 0; k < m; ++k)
+        there[k] = std::max(0.0, point.stock[k] + point.gain[k]);
+      shareOut(m, there.data(), mobility_.data(), loss,
+               point.givenTypes.data());
+    }
+    for (int k = 0; k < m; ++k) point.gain[k] -= point.givenTypes[k];
   }
   for (int k = 0; k < m; ++k) {
     (work.before > 0.0 ? in_ : out_)[type_[k]].add(work.typeBefore[k]);
@@ -1207,18 +1318,27 @@ double CoastDrift::mostRetreat(int p) const {
   return cutTo(p, shift_, tops, nullptr);
 }
 
-/// Cuts the strip of a point that loses `-balance`
+/// Cuts the strip of a point that loses `-balance`. A given loss is made
+/// smaller by what the strip does not hold.
 void CoastDrift::retreat(int p, PointWork& work) {
-  const double volume = -work.balance;
+  double volume = -work.balance;
   const int from = strips_.start[p];
   const int count = strips_.start[p + 1] - from;
+  const auto limitLoss = [&](double most) {
+    if (!(work.given < 0.0) || !(volume > most)) return;
+    work.unmet = std::min(volume - most, -work.given);
+    volume -= work.unmet;
+    work.balance = -volume;
+  };
+  if (count == 0) limitLoss(0.0);
   if (!(volume > 0.0) || count == 0) return;
   std::vector<ColumnTop> tops;
   columnTops(p, tops);
   std::vector<double> depth(count), more(count);
   double low = -shift_, high = shift_;
   const double most = cutTo(p, high, tops, &depth);
-  if (most > volume) {
+  limitLoss(most);
+  if (most > volume && !(work.unmet > 0.0)) {
     const double least = cutTo(p, low, tops, &depth);
     if (least >= volume) {
       for (double& cut : depth) cut *= volume / least;
@@ -1570,6 +1690,20 @@ void CoastDrift::settleFines() {
 /// Moves the volumes of an increment whose advance has been solved
 void CoastDrift::increment(double span) {
   const int count = pointCount();
+  if (settings_.balance_given) {
+    for (std::size_t l = 0; l < lines_.size(); ++l) {
+      const LineWork& work = works_[l];
+      for (int i = 0; i < lines_[l].size(); ++i) {
+        const double given = givenVolume(work, i, span);
+        const double length = work.width[i] * work.exposed[i];
+        pointWork_[work.first + i].given = given / area_;
+        exposed_.add(span * length);
+        if (given == 0.0)
+          unmet_.add(span * kYearsPerKa *
+                     std::fabs(settings_.sand_balance) * length / area_);
+      }
+    }
+  }
   for (std::size_t l = 0; l < lines_.size(); ++l)
     limitSupply(lines_[l], works_[l]);
 #ifdef _OPENMP
@@ -1605,6 +1739,10 @@ void CoastDrift::account(const PointWork& work) {
     taken_[t].add(work.taken[t]);
     laid_[t].add(work.laid[t]);
   }
+  if (work.given == 0.0) return;
+  for (int k = 0; k < moved_; ++k)
+    (work.given > 0.0 ? gained_ : lost_)[type_[k]].add(work.givenTypes[k]);
+  unmet_.add(work.unmet);
 }
 
 void CoastDrift::collectWaiting(PointWork& work, const Point& place) {
@@ -1761,7 +1899,7 @@ void CoastDrift::run(double begin, double end, WaitingSand& waiting,
       const int count = pointCount();
       pointWork_.resize(count);
       for (PointWork& work : pointWork_) {
-        work.waiting = work.balance = 0.0;
+        work.waiting = work.balance = work.given = work.unmet = 0.0;
         work.held.assign(types_, 0.0);
         work.freed.assign(types_, 0.0);
         work.taken.assign(types_, 0.0);
@@ -1808,7 +1946,8 @@ void CoastDrift::run(double begin, double end, WaitingSand& waiting,
       double waits = 0.0, moved = start.value();
       for (const Waiting& one : waiting_)
         for (int t : type_) waits += std::max(0.0, one.volume[t]);
-      for (int t : type_) moved += taken_[t].value() + in_[t].value();
+      for (int t : type_)
+        moved += taken_[t].value() + in_[t].value() + gained_[t].value();
       if (moved > 0.0)
         report_.most_waiting = std::max(report_.most_waiting, waits / moved);
     }
@@ -1836,8 +1975,12 @@ void CoastDrift::run(double begin, double end, WaitingSand& waiting,
     report_.laid[t] = laid_[t].value() * area_;
     report_.in[t] = in_[t].value() * area_;
     report_.out[t] = out_[t].value() * area_;
+    report_.gained[t] = gained_[t].value() * area_;
+    report_.lost[t] = lost_[t].value() * area_;
     report_.waiting[t] = waits[t].value() * area_;
   }
+  report_.unmet = unmet_.value() * area_;
+  if (span > 0.0) report_.exposed = exposed_.value() / span;
 }
 
 bool allFinite(const std::vector<double>& values) {
@@ -1889,6 +2032,7 @@ bool moveAlongCoast(Grid& top, Strata& strata, double begin, double end,
   const int types = strata.types();
   report.taken.assign(types, 0.0);
   report.laid = report.in = report.out = report.waiting = report.taken;
+  report.gained = report.lost = report.taken;
   const std::size_t classes = strata.classes();
   if (top.n_rows != static_cast<arma::uword>(strata.nx()) ||
       top.n_cols != static_cast<arma::uword>(strata.ny())) {
@@ -1906,6 +2050,10 @@ bool moveAlongCoast(Grid& top, Strata& strata, double begin, double end,
       !(settings.largest_advance > 0.0)) {
     error = "the drift along the coast needs a cell side above 0, a sea "
             "level, a depth of at least 0 and a largest advance above 0";
+    return false;
+  }
+  if (settings.balance_given && !std::isfinite(settings.sand_balance)) {
+    error = "the sand balance of the coast is not a number";
     return false;
   }
   if (settings.diameter.size() != classes ||

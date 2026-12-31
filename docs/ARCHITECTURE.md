@@ -292,7 +292,9 @@ belong to the run's `Strata`; how easily they move in flow over land is
   same values typed in the run file give the same model.
 - **Start** (`model/run_start.h`): a new run starts from its surface (a
   map, a plane or imported points, plus `initial_tectonics`) on rock of
-  the base fractions. A run with `continue_from` reads the result it
+  the base fractions, or on the loose layers of `[[start_layer]]` over
+  this rock, which are booked like the layers of an earlier result, one
+  step apart in time. A run with `continue_from` reads the result it
   continues from: every step of it becomes a layer, lowered by its
   `HORIZON_SHIFT` and with its composition taken from where the faults
   moved it (`HORIZON_DX`, `HORIZON_DY`); the maps of its last step are

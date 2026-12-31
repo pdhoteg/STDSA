@@ -327,6 +327,7 @@ bool Simulation::Course::makeStart() {
   }
   else {
     start_.sealevel = in_.sea_level_curve.value(in_.time);
+    for (StartLayer& layer : start_.layers) layer.sealevel = start_.sealevel;
   }
   return true;
 }
@@ -537,7 +538,10 @@ void Simulation::Course::describe() const {
     numberText(plan_.stepLength()) << " ka from " <<
     numberText(plan_.start()) << " to " << numberText(plan_.limit(steps_)) <<
     " ka, " << plan_.rounds() << " round(s) in each" << std::endl;
-  if (first_layer_ > 0)
+  if (!in_.start_layers.empty())
+    log_ << "Loose layers under the start surface: " << first_layer_ <<
+      std::endl;
+  else if (first_layer_ > 0)
     log_ << "Goes on from " << in_.continue_from << ": " << first_layer_ <<
       " step(s)" << std::endl;
   for (const std::string& note : in_.import_notes)
@@ -580,6 +584,9 @@ bool Simulation::Course::openResult() {
 bool Simulation::Course::start() {
   if (!readInput() || !readSurface() || !makeStart() || !setUpParts())
     return false;
+  // Every block of a result has the maps of the one before it
+  if (!in_.start_layers.empty())
+    for (StartLayer& layer : start_.layers) layer.maps = startMaps();
   describe();
   return openResult();
 }

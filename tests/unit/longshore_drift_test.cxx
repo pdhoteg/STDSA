@@ -33,6 +33,7 @@ Description
 #include <omp.h>
 #endif
 
+#include "balance_scene.h"
 #include "drift_cases.h"
 #include "processes/drift_law.h"
 #include "drift_scene.h"
@@ -840,6 +841,381 @@ void threads() {
   }
 }
 
+// Given balance ----------------------------------------------------------
+
+/// The balance is not given: its value must not matter
+void balanceOff() {
+  for (const bool mixed : {false, true}) {
+    Scene plain = mixed ? bumpOf({0.02e-3, 0.2e-3, 1e-3}, {0.2, 0.5, 0.3})
+                        : bumpOf({kSand}, {1.0});
+    Scene other = plain;
+    other.settings.sand_balance = -0.5;
+    for (int i = 0; i < 2; ++i) {
+      pass(plain, 10.0);
+      pass(other, 10.0);
+    }
+    std::printf("hash %016llx\n", hashOf(bytes(plain)));
+    CHECK_THAT(bytes(plain) == bytes(other), "same bytes");
+    test::atMost("gained, lost, unmet, m³",
+                 sum(other.report.gained) + sum(other.report.lost) +
+                     other.report.unmet, 0.0);
+  }
+}
+
+/// Straight coast under waves straight on that gains or loses evenly. Points
+/// and rows have different distances, so a row can be a part of a cell off
+void balanceEven(double b, bool high) {
+  const double cellside = 50.0, years = 100.0;
+  // High waves move a deep and wide shoreface, and the points of the coast lie
+  // several cells apart
+  const WaveCondition waves =
+      wavesFrom(90.0, high ? 3.0 : kQuietHeight, kQuietPeriod, kQuietShare);
+  const MovingShoreface moving = movingShoreface(
+      {waves}, {kSand}, {settlingSpeed(kSand, 0.0)}, high ? 0.0 : kQuietDepth);
+  const double wide = cellside * std::ceil(moving.width / cellside);
+  const Grid top = quietBed(high ? 2000.0 + wide : 3000.0, 5000.0, cellside,
+                            1530.0, 0.0, moving.depth);
+  Balance run = withBalance(sand(top, cellside), 90.0, b);
+  run.s.conditions = {waves};
+  run.s.settings.active_depth = moving.depth;
+  balancePass(run, years);
+  const int rows = static_cast<int>(top.n_cols);
+  const double length = rows * cellside;
+  const double wanted = b * length * years;
+  const double change =
+      run.s.strata.totals()[0] * cellside * cellside - run.s.before[0];
+  const std::vector<double>& moved = b < 0.0 ? run.lost : run.gained;
+  std::printf("%d increments, shoreface of %.2f m depth and %.0f m width, "
+              "points about %.1f cells apart, exposed %.9f m\n",
+              run.s.increments, moving.depth, moving.width,
+              moving.width / kPointsPerWidth / cellside,
+              run.s.report.exposed);
+  test::atMost("volume reported, error",
+               std::fabs(sum(moved) / std::fabs(wanted) - 1.0), 1e-12);
+  test::atMost("volume of the layers, error",
+               std::fabs(change / wanted - 1.0), 1e-12);
+  test::atMost("the other sign and unmet, m³",
+               sum(b < 0.0 ? run.gained : run.lost) + run.unmet, 0.0);
+  const double way = b * years / moving.depth;
+  double mean = 0.0, edges = 0.0, inner = 0.0;
+  double least = HUGE_VAL, most = -HUGE_VAL;
+  for (int iy = 0; iy < rows; ++iy) {
+    const double found =
+        advanceByVolume(run.s.top, top, iy, cellside, moving.depth);
+    mean += found / rows;
+    double& worst = iy == 0 || iy == rows - 1 ? edges : inner;
+    worst = std::max(worst, std::fabs(found - way));
+    least = std::min(least, found);
+    most = std::max(most, found);
+  }
+  std::printf("exact advance %.4f m; rows %.4f to %.4f m; largest error of the "
+              "edge rows %.4f m, of the others %.4f m\n", way, least, most,
+              edges, inner);
+  if (high) {
+    test::atMost("advance of a row, largest error, cells",
+                 std::max(edges, inner) / cellside, 0.2);
+    test::atMost("largest error of the edge rows, m", edges, inner);
+  } else {
+    test::atMost("mean advance of the rows, error, m", std::fabs(mean - way),
+                 0.1);
+    test::atMost("advance of a row, largest error, cells",
+                 std::max(edges, inner) / cellside, 0.1);
+  }
+  test::atMost("closure", closure(run), 1e-12);
+}
+void balanceLoss() { balanceEven(-0.5, false); }
+void balanceGain() { balanceEven(0.5, false); }
+void balanceLossHigh() { balanceEven(-0.5, true); }
+void balanceGainHigh() { balanceEven(0.5, true); }
+
+/// Nothing is given, and a bump near an edge is worn down: the edges bring
+/// nothing
+void balanceBump() {
+  const Grid top = bumpNearEdge(100.0, 1500.0);
+  Balance run = withBalance(sand(top, 100.0), 110.0, 0.0);
+  balancePass(run, 100.0);
+  const double in = sum(run.s.in), out = sum(run.s.out);
+  std::printf("%d increments, in %.6g m³, out %.6g m³, largest change %.3g m, "
+              "of the edge rows %.3g and %.3g m\n", run.s.increments, in, out,
+              largestChange(run.s.top, top),
+              arma::abs(run.s.top.col(0) - top.col(0)).max(),
+              arma::abs(run.s.top.tail_cols(1) - top.tail_cols(1)).max());
+  CHECK(in > 0.0);
+  test::atMost("in - out, part of what came in", std::fabs(in - out) / in,
+               1e-12);
+  // The same with two sizes: only their sum has to agree
+  Balance two = withBalance(make(top, 100.0, {0.2e-3, 0.5e-3}, {0.5, 0.5}),
+                            110.0, 0.0);
+  for (int i = 0; i < 10; ++i) balancePass(two, 10.0);
+  test::atMost("two sizes, in - out",
+               std::fabs(sum(two.s.in) - sum(two.s.out)) / sum(two.s.in),
+               1e-12);
+  test::atMost("closure", std::max(closure(run), closure(two)), 1e-12);
+}
+
+/// A straight coast under oblique waves stays where it is, at the edges too.
+/// If the waves lose height on their way, their field is wrong near an edge
+/// that the coast meets at an angle: these numbers are only shown
+void balanceStraight(double turn, bool losses) {
+  const Grid top = quietBed(8000.0, 8000.0, 100.0, 4000.0, turn);
+  Balance run = withBalance(sand(top, 100.0), 90.0 - turn + 20.0, 0.0);
+  if (losses) pass(run.s, 100.0); else losslessPass(run.s, 100.0);
+  const Grid change = arma::abs(run.s.top - top);
+  std::printf("%d increments, largest change 3 rows and more from the edges "
+              "%.3g m\n", run.s.increments,
+              change.submat(3, 3, change.n_rows - 4, change.n_cols - 4).max());
+  if (!losses) {
+    // The coast reaches half a cell beyond the nodes at both edges, measured
+    // across the edge
+    const double beyond = run.s.report.exposed - run.s.report.lines[0].length;
+    const double slant = 1.0 / std::cos(turn * wave::kPi / 180.0);
+    std::printf("beyond the end points %.6f m of coast, exact %.6f m\n", beyond,
+                100.0 * slant);
+    test::atMost("length beyond the end points, error, m",
+                 std::fabs(beyond - 100.0 * slant), 1.0);
+  }
+  if (losses && turn != 0.0)
+    std::printf("largest change of a node %.3g m, no limit\n", change.max());
+  else
+    test::atMost("largest change of a node, m", change.max(), 0.3);
+}
+void balanceStraight0() { balanceStraight(0.0, false); }
+void balanceStraight20() { balanceStraight(20.0, false); }
+void balanceStraight45() { balanceStraight(45.0, false); }
+void balanceLosses0() { balanceStraight(0.0, true); }
+void balanceLosses20() { balanceStraight(20.0, true); }
+void balanceLosses45() { balanceStraight(45.0, true); }
+
+/// Only the outer coast of a bar loses sand. The waves come from the south
+/// of east, so that the lagoon belongs to the open sea and its shores are
+/// followed too
+void balanceLagoon() {
+  const double cellside = 50.0, years = 100.0, length = 6000.0;
+  double shore;
+  const Grid top = barBed(cellside, length, shore);
+  Balance still = withBalance(sand(top, cellside), 110.0, 0.0);
+  Balance run = withBalance(sand(top, cellside), 110.0, -0.5);
+  balancePass(still, years);
+  balancePass(run, years);
+  for (const LineDrift& line : run.s.report.lines)
+    std::printf("coast of %.0f m, mean drift %.4g m³ a year\n", line.length,
+                line.mean);
+  CHECK_THAT(run.s.report.lines.size() == 3,
+             "the shores of the lagoon are followed");
+  const double wanted = 0.5 * top.n_cols * cellside * years;
+  std::printf("exposed %.1f m, lost %.6g m³\n", run.s.report.exposed,
+              sum(run.lost));
+  test::atMost("loss against that of the outer coast, error",
+               std::fabs(sum(run.lost) / wanted - 1.0), 0.03);
+  double change = 0.0;
+  for (arma::uword iy = 0; iy < top.n_cols; ++iy)
+    for (arma::uword ix = 0; ix * cellside < shore - 400.0; ++ix)
+      change = std::max(change, std::fabs(run.s.top(ix, iy) -
+                                          still.s.top(ix, iy)));
+  test::atMost("change of the shores of the lagoon by it, m", change, 0.0);
+  test::atMost("closure", closure(run), 1e-12);
+}
+
+/// Waves from all sides around an island
+void balanceIsland() {
+  const double cellside = 50.0, radius = 1500.0, years = 100.0;
+  const int n = 121;
+  Grid top(n, n);
+  for (int iy = 0; iy < n; ++iy)
+    for (int ix = 0; ix < n; ++ix)
+      top(ix, iy) = beach(std::hypot(ix - 60.0, iy - 60.0) * cellside - radius,
+                          kQuietDepth);
+  Balance run = withBalance(sand(top, cellside), 90.0, -0.5);
+  run.s.conditions.clear();
+  for (int d = 0; d < 16; ++d)
+    run.s.conditions.push_back(
+        wavesFrom(22.5 * d, kQuietHeight, kQuietPeriod, kQuietShare / 16.0));
+  balancePass(run, years);
+  CHECK(run.s.report.lines.size() == 1 && run.s.report.lines[0].closed);
+  // The circle halfway through the retreat
+  const double length =
+      2.0 * wave::kPi * (radius - 0.25 * years / kQuietDepth);
+  const double wanted = 0.5 * length * years;
+  std::printf("%d increments, exposed %.1f m, circle %.1f m\n",
+              run.s.increments, run.s.report.exposed, length);
+  test::atMost("loss against the length of the circle, error",
+               std::fabs(sum(run.lost) / wanted - 1.0), 0.03);
+  test::atMost("over the edges, m³", sum(run.s.in) + sum(run.s.out), 0.0);
+  test::atMost("closure", closure(run), 1e-12);
+}
+
+void balanceSizes() {
+  const Grid top = quietBed(3000.0, 5000.0, 50.0, 1530.0);
+  for (const double b : {-0.5, 0.5}) {
+    Balance run = withBalance(make(top, 50.0, {0.2e-3, 0.5e-3}, {0.5, 0.5}),
+                              100.0, b);
+    for (int i = 0; i < 10; ++i) balancePass(run, 10.0);
+    const std::vector<double>& moved = b < 0.0 ? run.lost : run.gained;
+    std::printf("b = %g: %.6g m³ of 0.2 mm, %.6g m³ of 0.5 mm\n", b, moved[0],
+                moved[1]);
+    CHECK_THAT(moved[0] / sum(moved) > 0.5,
+               "more of the finer sand than in the bed");
+    test::atMost("sum against the balance, error",
+                 std::fabs(sum(moved) / (0.5 * run.asked) - 1.0), 1e-12);
+    test::atMost("closure of each type", closure(run), 1e-12);
+  }
+}
+
+void balanceMud() {
+  const Grid top = quietBed(3000.0, 5000.0, 50.0, 1530.0);
+  const double years = 100.0, length = top.n_cols * 50.0;
+  Balance run =
+      withBalance(make(top, 50.0, {0.02e-3, kSand}, {0.8, 0.2}), 90.0, -0.5);
+  balancePass(run, years);
+  std::printf("%d increments, mud set free %.6g m³, laid %.6g m³\n",
+              run.s.increments, run.s.taken[0], run.s.laid[0]);
+  CHECK(run.s.taken[0] > 0.0);
+  test::atMost("sand lost, error",
+               std::fabs(run.lost[1] / (0.5 * length * years) - 1.0), 1e-12);
+  test::atMost("mud lost, unmet sand, m³", run.lost[0] + run.unmet, 0.0);
+  test::atMost("closure", closure(run), 1e-12);
+}
+
+/// A thin cover of sand over rock that is soon gone
+void balanceRock() {
+  const Grid top = quietBed(3000.0, 5000.0, 50.0, 1530.0);
+  Grid deposits(top.n_rows, top.n_cols);
+  deposits.fill(0.2);
+  for (const bool two : {false, true}) {
+    Balance run = withBalance(
+        two ? make(top, 50.0, {0.2e-3, 0.5e-3}, {0.5, 0.5}, 1, &deposits)
+            : make(top, 50.0, {kSand}, {1.0}, 1, &deposits),
+        100.0, -5.0);
+    for (int i = 0; i < 5; ++i) balancePass(run, 20.0);
+    double rock = 0.0, below = 0.0;
+    for (arma::uword i = 0; i < top.n_elem; ++i) {
+      rock = std::max(rock, run.s.strata.rockLost(i));
+      below = std::max(below, top[i] - deposits[i] - run.s.top[i]);
+    }
+    const double wanted = 5.0 * run.asked;
+    std::printf("%s: %d increments, wanted %.6g m³, lost %.6g m³, unmet %.6g "
+                "m³\n", two ? "two sizes" : "one size", run.s.increments,
+                wanted, sum(run.lost), run.unmet);
+    CHECK(run.unmet > 0.0 && sum(run.lost) > 0.0);
+    test::atMost("rock lost, m", rock, 0.0);
+    test::atMost("bed below the rock, m", below, 1e-12);
+    test::atMost("in - out, part of what came in",
+                 std::fabs(sum(run.s.in) - sum(run.s.out)) / sum(run.s.in),
+                 1e-12);
+    test::atMost("lost + unmet against wanted, error",
+                 std::fabs((sum(run.lost) + run.unmet) / wanted - 1.0), 1e-12);
+    test::atMost("closure", closure(run), 1e-12);
+  }
+}
+
+/// One long pass against ten short ones, by the mean way of the coast
+void balancePasses() {
+  const double cellside = 50.0;
+  const Grid top = quietBed(3000.0, 5000.0, cellside, 1530.0);
+  const int ny = static_cast<int>(top.n_cols);
+  const CoastLine then = followedCoast(top, cellside);
+  for (const double b : {-0.5, 0.5}) {
+    double byVolume[2], byContour[2];
+    Balance runs[2] = {withBalance(sand(top, cellside), 90.0, b),
+                       withBalance(sand(top, cellside), 90.0, b)};
+    for (int k = 0; k < 2; ++k) {
+      const int passes = k == 0 ? 1 : 10;
+      for (int i = 0; i < passes; ++i) balancePass(runs[k], 100.0 / passes);
+      const CoastLine now = followedCoast(runs[k].s.top, cellside);
+      byVolume[k] = byContour[k] = 0.0;
+      for (int iy = 0; iy < ny; ++iy)
+        byVolume[k] +=
+            advanceByVolume(runs[k].s.top, top, iy, cellside) / ny;
+      for (int i = 0; i < now.size(); ++i)
+        byContour[k] += (now.points[i].x - then.points[i].x) / now.size();
+    }
+    double worst = 0.0;
+    for (int iy = 0; iy < ny; ++iy)
+      worst = std::max(
+          worst, std::fabs(advanceByVolume(runs[1].s.top, runs[0].s.top, iy,
+                                           cellside)));
+    std::printf("b = %g: one and ten passes, by volume %.4f and %.4f m, "
+                "by the contour %.4f and %.4f m; rows differ by up to "
+                "%.3f m\n", b, byVolume[0], byVolume[1], byContour[0],
+                byContour[1], worst);
+    test::atMost("way by volume, difference, part",
+                 std::fabs(byVolume[1] / byVolume[0] - 1.0), 0.02);
+    test::atMost("way of the contour, difference, part",
+                 std::fabs(byContour[1] / byContour[0] - 1.0), 0.02);
+  }
+}
+
+/// The bump and a coast at an angle, mirrored and turned by 90 degrees
+void balanceMirror() {
+  const auto run = [](const Grid& bed, double from, double b) {
+    Balance one = withBalance(
+        make(bed, 100.0, {0.2e-3, 0.5e-3}, {0.5, 0.5}), from, b);
+    balancePass(one, 50.0);
+    return one.s.top;
+  };
+  for (const double b : {-0.5, 0.0, 0.5}) {
+    for (const bool bump : {false, true}) {
+      const Grid top = bump ? bumpNearEdge(100.0, 1500.0)
+                            : quietBed(6000.0, 6000.0, 100.0, 3000.0, 20.0);
+      const Grid plain = run(top, 100.0, b);
+      std::printf("b = %g, %s: largest change of the bed %.3g m\n", b,
+                  bump ? "bump" : "coast at 20 degrees",
+                  largestChange(plain, top));
+      test::atMost("mirrored, largest difference, m",
+                   largestChange(run(mirrored(top), 80.0, b),
+                                 mirrored(plain)), 1e-9);
+      test::atMost("turned, largest difference, m",
+                   largestChange(run(turned(top), 190.0, b), turned(plain)),
+                   1e-9);
+    }
+  }
+}
+
+void balanceThreads() {
+  for (const double b : {-0.5, 0.5}) {
+    std::string first;
+#if defined(_OPENMP)
+    for (int count : {1, 4, 18}) {
+      omp_set_num_threads(count);
+#else
+    for (int count : {1}) {
+#endif
+      Scene s = wide();
+      s.settings.balance_given = true;
+      s.settings.sand_balance = b;
+      pass(s, 5.0);
+      pass(s, 5.0);
+      std::string now = bytes(s);
+      const auto add = [&](const std::vector<double>& v) {
+        now.append(reinterpret_cast<const char*>(v.data()),
+                   v.size() * sizeof(double));
+      };
+      add(s.report.gained);
+      add(s.report.lost);
+      add({s.report.unmet, s.report.exposed});
+      std::printf("b = %g, %2d threads: %d increments, hash %016llx\n", b,
+                  count, s.increments, hashOf(now));
+      if (first.empty()) first = now;
+      CHECK_THAT(now == first, "same bytes as with one thread");
+    }
+  }
+}
+
+void balanceRefused() {
+  Scene s = bumpOf({kSand}, {1.0});
+  s.settings.balance_given = true;
+  const std::string before = bytes(s);
+  for (const double b : {std::nan(""), HUGE_VAL, -HUGE_VAL}) {
+    s.settings.sand_balance = b;
+    std::string error;
+    CHECK(!moveAlongCoast(s.top, s.strata, 0.0, 0.01, {}, {}, s.settings,
+                          s.waiting, s.drift, s.report, error));
+    CHECK(!error.empty() && bytes(s) == before);
+  }
+  s.settings.sand_balance = 0.0;
+  pass(s, 1.0);
+}
+
 const test::Case kCases[] = {
     {"straight_0", straight0},       {"straight_20", straight20},
     {"straight_45", straight45},     {"losses_0", losses0},
@@ -856,7 +1232,24 @@ const test::Case kCases[] = {
     {"sources", sources},            {"mirror_straight", mirrorStraight},
     {"mirror_bump", mirrorBump},     {"restart", restart},
     {"kept_waiting", keptWaiting},   {"default_depth", defaultDepth},
-    {"refused", refused},            {"threads", threads}};
+    {"refused", refused},            {"threads", threads},
+    {"balance_off", balanceOff},     {"balance_loss", balanceLoss},
+    {"balance_gain", balanceGain},
+    {"balance_loss_high", balanceLossHigh},
+    {"balance_gain_high", balanceGainHigh},
+    {"balance_bump", balanceBump},
+    {"balance_straight_0", balanceStraight0},
+    {"balance_straight_20", balanceStraight20},
+    {"balance_straight_45", balanceStraight45},
+    {"balance_losses_0", balanceLosses0},
+    {"balance_losses_20", balanceLosses20},
+    {"balance_losses_45", balanceLosses45},
+    {"balance_lagoon", balanceLagoon}, {"balance_island", balanceIsland},
+    {"balance_sizes", balanceSizes}, {"balance_mud", balanceMud},
+    {"balance_rock", balanceRock},   {"balance_passes", balancePasses},
+    {"balance_mirror", balanceMirror},
+    {"balance_threads", balanceThreads},
+    {"balance_refused", balanceRefused}};
 
 }  // namespace
 

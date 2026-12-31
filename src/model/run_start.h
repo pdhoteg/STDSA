@@ -87,7 +87,10 @@ void checkStartInput(ModelInput& in, std::vector<std::string>& faults,
 
 /// Columns of bare rock under the surface of the settings. The composition
 /// of the rock comes from `base_fractions`: a number or a map for each class,
-/// brought to a sum of 1; equal parts if none are given
+/// brought to a sum of 1; equal parts if none are given. The `start_layers`
+/// lie on this rock as loose layers, with the surface of the settings on
+/// top. They are layers of the start, as those of an earlier result are,
+/// with times one step apart that only give their order
 bool startFromSurface(const ModelInput& in, const GrainSources& sources,
                       RunStart& start, std::string& error);
 

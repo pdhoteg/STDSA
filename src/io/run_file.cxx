@@ -635,7 +635,7 @@ bool RunReader::read(Value root) {
   if (!mergeIncludes(root))
     return false;
   std::set<std::string> known = {"title", "output", "output_bits",
-    "postprocess", "export", "export_every", "continue_from", "grid", "bathymetry", "sediments",
+    "postprocess", "export", "export_every", "continue_from", "grid", "bathymetry", "sediments", "start_layer",
     "time", "initial_tectonics", "structure", "flexure", "thermal",
     "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
     "synthetic", "seismic", "depth_migration", "well", "provenance", "facies", "checkpoint",
@@ -707,6 +707,9 @@ bool RunReader::readRun(const Value& root) {
     if (root.find("initial_tectonics"))
       return fail(*root.find("initial_tectonics"), "initial_tectonics is "
         "taken from the continue_from file; remove it");
+    if (root.find("start_layer"))
+      return fail(*root.find("start_layer"), "[[start_layer]] cannot be used "
+        "with continue_from: the layers of that result are the ground");
     in_.continue_from = cont->text;
     takeGeometry(runPath(cont->text, dir_));
   }
@@ -754,19 +757,45 @@ bool RunReader::readRun(const Value& root) {
   geom("ROTATION", in_.rotation);
 
   // Base sediment fractions: numbers or maps
-  if ((v = sed.find("base_fractions"))) {
-    if (!v->isArray() || v->items.empty())
-      return fail(*v, "base_fractions must be an array (a number or a "
-        ".grid file for each sediment)");
-    for (const Value& x : v->items) {
-      Grid g(1, 1);
-      if (x.isNumber())
-        g(0, 0) = toNumber(x.text);
-      else if (!map(x, "base_fractions", false, g))
+  auto numberOrMap = [&](const Value& x, const char* what, Grid& g) {
+    g.set_size(1, 1);
+    if (!x.isNumber())
+      return map(x, what, false, g);
+    g(0, 0) = toNumber(x.text);
+    return true;
+  };
+  auto fractions = [&](const Value& list, const char* what,
+    std::vector<Grid>& out) {
+    if (!list.isArray() || list.items.empty())
+      return fail(list, std::string(what) + " must be an array (a number or "
+        "a .grid file for each sediment)");
+    for (const Value& x : list.items) {
+      Grid g;
+      if (!numberOrMap(x, what, g))
         return false;
-      in_.base_fractions.push_back(g);
+      out.push_back(g);
     }
-  }
+    return true;
+  };
+  if ((v = sed.find("base_fractions")) &&
+      !fractions(*v, "base_fractions", in_.base_fractions))
+    return false;
+
+  // Loose layers under the start surface
+  if (!readGroups(root, "start_layer", {"thickness", "fractions"},
+      "thickness",
+      [&](size_t n) { in_.start_layers.assign(n, StartLayerInput()); },
+      [&](const Value& t, size_t i) {
+        const Value* parts = t.find("fractions");
+        if (!parts)
+          return fail(t, "[[start_layer]] needs fractions (a number or a "
+            ".grid file for each sediment)");
+        StartLayerInput& layer = in_.start_layers[i];
+        return numberOrMap(*t.find("thickness"), "thickness",
+          layer.thickness) && fractions(*parts, "fractions",
+          layer.fractions);
+      }))
+    return false;
 
   // Uplift of the initial state (m)
   if ((v = root.find("initial_tectonics")) &&
@@ -1392,12 +1421,16 @@ bool RunReader::readWaveCurrents(const Value& v) {
 
 bool RunReader::readLongshoreDrift(const Value& v) {
   Value t;
-  if (!single(v, "longshore_drift", {"active_depth"}, t))
+  if (!single(v, "longshore_drift", {"active_depth", "sand_balance"}, t))
     return false;
   LongshoreDriftInput& d = in_.longshore_drift;
   d.on = true;
   const Value* x = t.find("active_depth");
-  return !x || number(*x, "[longshore_drift] active_depth", d.active_depth);
+  if (x && !number(*x, "[longshore_drift] active_depth", d.active_depth))
+    return false;
+  x = t.find("sand_balance");
+  d.balance_given = x != nullptr;
+  return !x || number(*x, "[longshore_drift] sand_balance", d.sand_balance);
 }
 
 bool RunReader::readOverwash(const Value& v) {

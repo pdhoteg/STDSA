@@ -53,6 +53,8 @@ struct WaveCurrentInput {
 struct LongshoreDriftInput {
   bool on = false; // The table is given
   double active_depth = 0; // m; 0: from the heights of the waves
+  bool balance_given = false; // sand_balance is in the table
+  double sand_balance = 0; // Of the coast (m3 per m and year); < 0: a loss
 };
 
 /// [overwash]

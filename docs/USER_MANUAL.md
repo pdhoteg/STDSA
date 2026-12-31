@@ -247,6 +247,24 @@ costs time. `base_fractions` gives the composition of the basement, as
 one number per type or one map per type. It matters wherever the
 basement is eroded.
 
+**Loose ground.** Waves cut rock slowly and loose sediment fast. Where
+the coast or the river bed of the start is loose, say so with
+`[[start_layer]]` tables, the top layer first:
+
+```toml
+[[start_layer]]
+thickness = 6            # m, a number or a map
+fractions = [0.2, 0.8]   # one per sediment
+[[start_layer]]
+thickness = 10
+fractions = [0.75, 0.25]
+```
+
+The layers lie under the start surface, which keeps its height; the
+basement begins below them. They count as deposits from before the first
+step. The result shows them as blocks before the first step, at times one
+step apart that only give their order.
+
 **Time and sea level.** `[time] start` (ka), `step_duration` (ka),
 `step_count`, the initial `sealevel` (m) and `sealevel_curve`.
 - Shorter steps give more layers and a finer stratigraphy. Results
@@ -491,6 +509,12 @@ river brings. Use several directions; with one direction the coast can
 become ragged, and the log warns. Keep a river mouth some kilometres away
 from the edges of the grid: a delta that reaches an edge draws sand in over
 it. Check the result with steps half as long.
+
+**A coast that loses sand.** `sand_balance` in `[longshore_drift]` gives what
+the coast gains or, if negative, loses to its neighbours, in m³ per metre of
+coast and year. The edges of the grid then bring no sand of their own. For a
+bar that moves landward over soft ground use it together with
+`[[start_layer]]`: over rock the bar finds no new sand and breaks up.
 
 **Bars in a rising sea.** A thin bar drowns when the sea rises, unless storm
 waves wash sand over it. Add an empty table `[overwash]` next to

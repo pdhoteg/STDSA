@@ -25,6 +25,11 @@ Description
     The volumes are placed in the grid node by node, through Strata, so that
     every grain type closes.
 
+    A coast in a small grid also gives sand to the coast beyond the edges, or
+    receives some from it. This balance can be given, per metre of coast that
+    the waves reach and year. Then the edges bring nothing themselves: what
+    comes in over one end of a coast leaves over the other.
+
     Grains finer than 0.1 mm do not travel along the coast. The waves keep
     what a retreat sets free of them in the water. At the end of the step it
     settles in the open sea, where the bed lies deeper than half the depth of
@@ -52,6 +57,13 @@ struct DriftSettings {
   // Per class: diameter in m, settling speed in m/s (<= 0: from the
   // diameter), porosity
   std::vector<double> diameter, settling, porosity;
+  // True: the coast gains or loses `sand_balance`, and over both ends of an
+  // open coast goes the same amount. False: over an edge goes as much as
+  // through the last piece of the coast
+  bool balance_given = false;
+  // Sand and gravel, pores included, that a coast reached by waves gains, or
+  // loses if negative, m³ per m of coast and year
+  double sand_balance = 0;
   // For tests only; the program leaves them as they are
   double largest_advance = 0.5;          // of the coast in an increment, cells
   bool closed_edges = false;             // true: no sand over the edges
@@ -89,11 +101,21 @@ struct LineDrift {
 };
 
 /// What `moveAlongCoast` did. Volumes are in m³ per type, pores included:
-/// laid - taken = in - out - (waiting at the end - waiting at the start)
+/// laid - taken = in - out + gained - lost
+///                - (waiting at the end - waiting at the start)
 struct DriftReport {
   std::vector<double> taken, laid;
   std::vector<double> in, out;       // over the edges of the grid
+  std::vector<double> gained, lost;  // by the given balance
   std::vector<double> waiting;       // at the end
+  // What the given balance asked for and the coast could not do, m³: a loss
+  // of more sand than there was, or a gain where no sand shows its mix
+  double unmet = 0;
+  // Length of the coast that the waves reach, mean over the time, m. An
+  // open coast reaches to the outer sides of the cells at the edges.
+  // Only found if the balance is given; times the balance and the years it
+  // is gained - lost, but for what is unmet
+  double exposed = 0;
   int increments = 0;
   bool limit_reached = false;        // the last increment had to take all the
                                      // time that was left

@@ -135,6 +135,82 @@ void fromSurface() {
   CHECK(says(several, "cellside") && says(several, "diameter"));
 }
 
+/// Loose layers under the surface of the settings
+void looseLayers() {
+  ModelInput in = input();
+  in.base_fractions = {number(1), number(0), number(0)};
+  Grid thin(4, 3, arma::fill::value(2.0));
+  thin(1, 1) = 0;                        // the upper layer is missing here
+  thin(3, 0) = 0.04;                     // and thinner than the active layer
+  StartLayerInput upper, lower;
+  upper.thickness = thin;
+  upper.fractions = {number(0), number(1), number(3)};
+  lower.thickness = number(5);
+  lower.fractions = {number(0.5), number(0.5), number(0)};
+  in.start_layers = {upper, lower};
+  CHECK(faultsOf(in).empty());
+  RunStart start;
+  std::string error;
+  CHECK_THAT(startFromSurface(in, GrainSources(), start, error), error);
+  CHECK(start.layersBefore() == 2 && start.strata.layers() == 2);
+  CHECK(start.top(2, 1) == 7 && start.top(0, 0) == -5);
+  CHECK(start.surfaces.size() == 3);
+  CHECK(start.surfaces[0](2, 1) == 0 && start.surfaces[1](2, 1) == 5);
+  test::atMost("loose layers and rock against the surface, m",
+               startMisfit(start), 1e-14);
+  double part[3];
+  const long usual = 0, missing = 1 + 4, thinner = 3;
+  start.strata.volumes(usual, 2, part);
+  CHECK(part[0] == 0 && std::fabs(part[1] - 0.5) < 1e-15 &&
+        std::fabs(part[2] - 1.5) < 1e-15);
+  start.strata.volumes(usual, 1, part);
+  CHECK(std::fabs(part[0] - 2.5) < 1e-15 && part[2] == 0);
+  CHECK(start.strata.thickness(missing, 2) == 0);
+  CHECK(std::fabs(start.strata.thickness(missing, 1) - 5) < 1e-15);
+  // The bed shows the upper layer; the lower one where that is missing; a
+  // mixture of both where it is thinner than the active layer
+  start.strata.surface(usual, part);
+  CHECK(close({part[0], part[1], part[2]}, {0, 0.25, 0.75}));
+  start.strata.surface(missing, part);
+  CHECK(close({part[0], part[1], part[2]}, {0.5, 0.5, 0}));
+  CHECK(start.layers[2].fractions[0](1, 1) == part[0]);
+  start.strata.surface(thinner, part);
+  CHECK(std::fabs(part[0] - 0.3) < 1e-12 && std::fabs(part[2] - 0.3) < 1e-12);
+
+  // The motion of the crust lifts the layers with the surface
+  in.tectonics = Grid(4, 3, arma::fill::value(10.0));
+  CHECK_THAT(startFromSurface(in, GrainSources(), start, error), error);
+  CHECK(start.top(0, 0) == 5 && start.surfaces[2](0, 0) == -5);
+
+  // Two sources of each class: the layers belong to that of the rock
+  GrainSources sources;
+  sources.count = 2;
+  sources.basement = 1;
+  CHECK_THAT(startFromSurface(in, sources, start, error), error);
+  double types[6];
+  start.strata.volumes(usual, 2, types);
+  CHECK(types[2] == 0 && std::fabs(types[3] - 0.5) < 1e-15 &&
+        types[4] == 0 && std::fabs(types[5] - 1.5) < 1e-15);
+
+  // Wrong settings
+  const auto wrong = [&](const std::string& word, ModelInput bad) {
+    CHECK_THAT(says(faultsOf(bad), word), "refused: " + word);
+  };
+  ModelInput bad = in;
+  bad.start_layers[1].thickness = number(-1);
+  wrong("[[start_layer]] 2: thickness must be 0 or more", bad);
+  bad = in;
+  bad.start_layers[0].thickness = Grid(2, 2, arma::fill::ones);
+  wrong("[[start_layer]] 1: thickness is a map of 2 x 2", bad);
+  bad = in;
+  bad.start_layers[0].fractions.pop_back();
+  wrong("[[start_layer]] 1: 2 fractions for 3 sediments", bad);
+  bad = in;
+  bad.start_layers[0].fractions = {number(0), number(0), number(0)};
+  CHECK(!startFromSurface(bad, GrainSources(), start, error));
+  CHECK_THAT(error.find("no sediment") != std::string::npos, error);
+}
+
 /// An earlier result with one node per case
 ResultSteps earlier() {
   ResultSteps r;
@@ -229,6 +305,7 @@ void fromResult() {
 
 int main() {
   fromSurface();
+  looseLayers();
   fromResult();
   return test::result();
 }

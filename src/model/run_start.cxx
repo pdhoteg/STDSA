@@ -235,6 +235,85 @@ bool columnsFor(int nx, int ny, int classes, const GrainSources& sources,
                       error);
 }
 
+/// Value of a map at a node, or the one value for all nodes
+double valueAt(const Grid& g, long node) {
+  return g.n_elem == 1 ? g[0] : g[node];
+}
+
+/// Checks a value or map of the settings against the surface: its size, and
+/// no value below 0
+void checkParts(const Grid& f, const Grid& top, const std::string& name,
+                std::vector<std::string>& faults) {
+  if (f.n_elem != 1 && !top.is_empty() &&
+      (f.n_rows != top.n_rows || f.n_cols != top.n_cols))
+    faults.push_back(name + " is a map of " + sizeText(f.n_rows, f.n_cols) +
+                     " nodes; the surface has " +
+                     sizeText(top.n_rows, top.n_cols));
+  for (const double v : f)
+    if (!std::isfinite(v) || v < 0) {
+      faults.push_back(name + " must be 0 or more everywhere");
+      break;
+    }
+}
+
+/// Lays the loose layers of the settings on the rock, the lowest one first,
+/// and books them as layers of the start
+bool layStartLayers(const ModelInput& in, const GrainSources& sources,
+                    RunStart& made, std::string& error) {
+  const int count = static_cast<int>(in.start_layers.size());
+  const int classes = made.strata.classes(), types = made.strata.types();
+  const long nodes = static_cast<long>(in.top.n_elem);
+  const auto nx = in.top.n_rows, ny = in.top.n_cols;
+  // The surfaces, from that of the settings down
+  std::vector<Grid> surfaces(count + 1);
+  surfaces[count] = in.top;
+  for (int j = count; j >= 1; --j) {
+    const Grid& thickness = in.start_layers[count - j].thickness;
+    surfaces[j - 1] = surfaces[j];
+    for (long n = 0; n < nodes; ++n)
+      surfaces[j - 1][n] -= valueAt(thickness, n);
+  }
+  std::vector<double> parts(classes), volume(types), bed(types);
+  for (int j = 0; j <= count; ++j) {
+    StartLayer layer;
+    // Their age is not known. The times of a result must rise, so each layer
+    // is booked one step before the next
+    layer.time = made.time - (count - j) * in.step_duration;
+    layer.sealevel = made.sealevel;
+    layer.surface = surfaces[j];
+    layer.fractions.assign(classes, Grid(nx, ny));
+    if (j > 0) made.strata.beginLayer();
+    for (long n = 0; n < nodes; ++n) {
+      double thickness = 0;
+      if (j > 0) {
+        const StartLayerInput& given = in.start_layers[count - j];
+        for (int k = 0; k < classes; ++k)
+          parts[k] = valueAt(given.fractions[k], n);
+        // What the surfaces have between them, so that the columns add up
+        thickness = surfaces[j][n] - surfaces[j - 1][n];
+        if (!normalise(parts)) {
+          error = "[[start_layer]] " + std::to_string(count - j + 1) +
+                  ": no sediment at " + nodeText(n, nx);
+          return false;
+        }
+        volume = asTypes(parts, sources);
+        for (double& v : volume) v *= thickness;
+        if (thickness > 0) made.strata.layDown(n, volume.data());
+      }
+      // As with every layer of a result: where it is missing, that of the bed
+      if (thickness < kThinLayer) {
+        made.strata.surface(n, bed.data());
+        for (int k = 0; k < classes; ++k)
+          parts[k] = bed[k * sources.count + sources.basement];
+      }
+      for (int k = 0; k < classes; ++k) layer.fractions[k][n] = parts[k];
+    }
+    made.layers.push_back(std::move(layer));
+  }
+  made.surfaces = std::move(surfaces);
+  return true;
+}
+
 } // namespace
 
 void checkStartInput(ModelInput& in, std::vector<std::string>& faults,
@@ -279,19 +358,23 @@ void checkStartInput(ModelInput& in, std::vector<std::string>& faults,
           " diameters; give one for each sediment");
   }
   for (std::size_t k = 0; k < given; ++k) {
-    const Grid& f = in.base_fractions[k];
-    const std::string name =
-        "[sediments] base_fractions: value " + std::to_string(k + 1);
-    if (f.n_elem != 1 && !in.top.is_empty() &&
-        (f.n_rows != in.top.n_rows || f.n_cols != in.top.n_cols))
-      fault(name + " is a map of " + sizeText(f.n_rows, f.n_cols) +
-            " nodes; the surface has " +
-            sizeText(in.top.n_rows, in.top.n_cols));
-    for (const double v : f)
-      if (!std::isfinite(v) || v < 0) {
-        fault(name + " must be 0 or more everywhere");
-        break;
-      }
+    checkParts(in.base_fractions[k], in.top,
+               "[sediments] base_fractions: value " + std::to_string(k + 1),
+               faults);
+  }
+  for (std::size_t j = 0; j < in.start_layers.size(); ++j) {
+    const StartLayerInput& layer = in.start_layers[j];
+    const std::string name = "[[start_layer]] " + std::to_string(j + 1);
+    if (layer.thickness.is_empty())
+      fault(name + ": thickness is missing");
+    checkParts(layer.thickness, in.top, name + ": thickness", faults);
+    if (layer.fractions.size() != in.sed_diameters.n_elem)
+      fault(name + ": " + std::to_string(layer.fractions.size()) +
+            " fractions for " + std::to_string(in.sed_diameters.n_elem) +
+            " sediments; give one for each sediment");
+    for (std::size_t k = 0; k < layer.fractions.size(); ++k)
+      checkParts(layer.fractions[k], in.top,
+                 name + ": fraction " + std::to_string(k + 1), faults);
   }
   if (!in.tectonics.is_empty() && !in.top.is_empty() &&
       (in.tectonics.n_rows != in.top.n_rows ||
@@ -338,8 +421,7 @@ bool startFromSurface(const ModelInput& in, const GrainSources& sources,
         parts[k] = 1;
         continue;
       }
-      const Grid& f = in.base_fractions[k];
-      parts[k] = f.n_elem == 1 ? f[0] : f[n];
+      parts[k] = valueAt(in.base_fractions[k], n);
     }
     if (!normalise(parts)) {
       error = "[sediments] base_fractions: no sediment, or a negative part, "
@@ -357,7 +439,10 @@ bool startFromSurface(const ModelInput& in, const GrainSources& sources,
     made.tectonics = in.tectonics;
     made.top += in.tectonics;
   }
-  made.surfaces.push_back(in.top);
+  if (in.start_layers.empty())
+    made.surfaces.push_back(in.top);
+  else if (!layStartLayers(in, sources, made, error))
+    return false;
   start = std::move(made);
   return true;
 }

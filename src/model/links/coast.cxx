@@ -135,6 +135,11 @@ public:
               (depth > 0 ? numberText(depth) + " m"
                          : std::string("from the heights of the waves")) +
               "\n";
+      if (s_.in->longshore_drift.balance_given)
+        text += "Sand balance of the coast: " +
+                numberText(s_.in->longshore_drift.sand_balance) +
+                " m3 per m and year where waves reach it; what comes in over "
+                "one edge leaves over the other\n";
       if (movingDirections() == 1)
         text += "WARNING: [longshore_drift] with waves from one direction "
                 "only: where they come at a steep angle the coast can "
@@ -167,6 +172,15 @@ public:
             " m3 wait for room at the coast; at most " +
             numberText(std::round(1000 * most_waiting_) / 10) +
             " % of the sand of a pass waited\n";
+    if (s_.in->longshore_drift.balance_given)
+      text += "Sand balance of the coast: " +
+              numberText(std::round(gained_)) + " m3 gained, " +
+              numberText(std::round(lost_)) + " m3 lost, " +
+              numberText(std::round(unmet_)) +
+              " m3 not possible; waves reached " +
+              numberText(std::round(
+                  balance_time_ > 0 ? exposed_ / balance_time_ : 0)) +
+              " m of coast in the mean\n";
     if (s_.in->overwash.on)
       text += "Overwash: " + numberText(std::round(washed_)) +
               " m3 washed over bars, " + numberText(std::round(freed_)) +
@@ -182,6 +196,9 @@ public:
     w.put(drift_in_);
     w.put(drift_out_);
     w.put(most_waiting_);
+    if (s_.in->longshore_drift.balance_given)
+      for (const double v : {gained_, lost_, unmet_, exposed_, balance_time_})
+        w.put(v);
     if (!s_.in->overwash.on) return;
     w.put(washed_);
     w.put(freed_);
@@ -195,6 +212,10 @@ public:
     r.get(drift_in_);
     r.get(drift_out_);
     r.get(most_waiting_);
+    if (s_.in->longshore_drift.balance_given)
+      for (double* v :
+           {&gained_, &lost_, &unmet_, &exposed_, &balance_time_})
+        r.get(*v);
     if (!s_.in->overwash.on) return;
     r.get(washed_);
     r.get(freed_);
@@ -313,6 +334,8 @@ private:
     settings.diameter = s_.grains.class_diameter;
     settings.settling = s_.grains.class_settling_waves;
     settings.porosity = s_.grains.class_porosity;
+    settings.balance_given = s_.in->longshore_drift.balance_given;
+    settings.sand_balance = s_.in->longshore_drift.sand_balance;
     const int types = state.strata.types();
     std::vector<double> before(types, 0.0);
     for (std::size_t i = 0; i < waiting_.volume.size(); ++i)
@@ -327,8 +350,20 @@ private:
       const double more = report.waiting[t] - before[t];
       volumes.brought[t] += report.in[t] + std::max(0.0, -more);
       volumes.left[t] += report.out[t] + std::max(0.0, more);
+      if (settings.balance_given) {
+        volumes.brought[t] += report.gained[t];
+        volumes.left[t] += report.lost[t];
+        gained_ += report.gained[t];
+        lost_ += report.lost[t];
+      }
       drift_in_ += report.in[t];
       drift_out_ += report.out[t];
+    }
+    if (settings.balance_given) {
+      const double span = pass.end - pass.begin;
+      unmet_ += report.unmet;
+      exposed_ += report.exposed * span;
+      balance_time_ += span;
     }
     most_waiting_ = std::max(most_waiting_, report.most_waiting);
     if (state.stability)
@@ -401,6 +436,10 @@ private:
   WaitingSand waiting_;
   double drift_in_ = 0, drift_out_ = 0;  // over the edges of the grid, m3
   double most_waiting_ = 0;              // part of the sand moved in a pass
+  // Given sand balance of the coast, m3
+  double gained_ = 0, lost_ = 0, unmet_ = 0;
+  double exposed_ = 0;                   // coast that waves reach, m times ka
+  double balance_time_ = 0;              // ka
   // Overwash
   double washed_ = 0, freed_ = 0;        // sand, and finer grains, m3
   double most_bars_ = 0;                 // length of coast in a pass, m
@@ -465,6 +504,8 @@ void checkCoast(SettingsCheck& c) {
     if (!checkDriftSettings(moves, diameter,
                             c.in.longshore_drift.active_depth, error))
       c.faults.push_back(error);
+    if (!std::isfinite(c.in.longshore_drift.sand_balance))
+      c.fault("[longshore_drift]", "sand_balance must be a number");
   }
   if (c.in.overwash.on) {
     const OverwashInput& o = c.in.overwash;

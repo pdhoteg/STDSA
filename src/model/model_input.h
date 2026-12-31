@@ -98,6 +98,12 @@ struct GrowthInput {
   std::vector<double> sed_id; // 1 = SED1, ...
 };
 
+/// [[start_layer]]: loose sediment under the start surface
+struct StartLayerInput {
+  Grid thickness; // m; 1 x 1: one value
+  std::vector<Grid> fractions; // Per sediment; 1 x 1: one value
+};
+
 /// All settings of a run
 struct ModelInput {
   // Run
@@ -130,6 +136,7 @@ struct ModelInput {
   Vec mobility; // Of each sediment in flow over land (flow_mobility.h)
   double active_layer = 0.1; // Mixed top of the bed that the flow reaches (m)
   std::vector<Grid> base_fractions; // Per sediment; 1 x 1: one value
+  std::vector<StartLayerInput> start_layers; // From the surface down
 
   // Time
   double time = 0; // Start (ka)

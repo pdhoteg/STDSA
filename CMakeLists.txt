@@ -201,7 +201,11 @@ if(STDSA_UNIT_TESTS)
     groyne_20_years groyne_20_years_50 island volume rock mud mud_place
     mud_full mud_no_room mud_order mirror_mud sorting sources
     mirror_straight mirror_bump restart kept_waiting default_depth refused
-    threads)
+    threads balance_off balance_loss balance_gain balance_loss_high
+    balance_gain_high balance_bump balance_straight_0 balance_straight_20
+    balance_straight_45 balance_losses_0 balance_losses_20 balance_losses_45
+    balance_lagoon balance_island balance_sizes balance_mud balance_rock
+    balance_passes balance_mirror balance_threads balance_refused)
   stdsa_wave_test(overwash_test amount amount_shared limit flat_bed still_100
     still_50 still_25 rising_100 rising_50 without_overwash last_land
     even_edges lee_edges lagoon_edges lagoon_oblique lee_turned shore_places
@@ -237,7 +241,7 @@ if(STDSA_UNIT_TESTS)
   foreach(name balance_test continue_test crust_test links_test measures_test
       restart_test stop_test tables_test
       run_loop_test run_test settings_test speed_test start_test
-      step_plan_test threads_test overwash_run_test)
+      step_plan_test threads_test overwash_run_test start_layer_run_test)
     add_executable(${name} tests/unit/${name}.cxx)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE stdsa_core Threads::Threads)
@@ -257,6 +261,10 @@ if(STDSA_UNIT_TESTS)
   foreach(part washes restarts settings)
     add_test(NAME unit_overwash_run_test_${part}
       COMMAND overwash_run_test ${part})
+  endforeach()
+  foreach(part written restarts parts balance settings)
+    add_test(NAME unit_start_layer_run_test_${part}
+      COMMAND start_layer_run_test ${part})
   endforeach()
   # It measures time, so nothing else runs beside it
   set_tests_properties(unit_speed_test PROPERTIES RUN_SERIAL TRUE)
