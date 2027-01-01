@@ -1,0 +1,44 @@
+# Sand and mud on a shelf with high waves
+# Analog: the shelf off the Eel River, northern California, USA (George and Hill 2008; Sommerfield and Nittrouer 1999)
+# Run from the repository folder:
+#   build/STDSA examples/64_shelf_mud_boundary/run.toml
+
+title = "Sand and mud on a shelf with high waves"
+output = "examples/64_shelf_mud_boundary/output/result.gridb"
+
+[grid]
+cellside = 200  # m
+
+[bathymetry]
+file = "examples/64_shelf_mud_boundary/maps/bathymetry.grid"
+
+[sediments]
+diameters = [0.15, 0.02]  # mm
+base_fractions = [0.95, 0.05]
+
+[[start_layer]]  # loose ground
+thickness = 10  # m
+fractions = [0.95, 0.05]
+
+[time]
+start = 0
+step_duration = 0.005  # ka
+step_count = 20  # 0.1 ka in all
+sealevel = 0  # m
+sealevel_curve = [[0, 0]]  # constant
+
+[[wave]]
+sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time (the rest is calm)
+  [250, 2.4, 11.1, 0.5],
+  [290, 2.4, 11.1, 0.5],
+]
+
+[wave_mud]  # mud rests where the mean waves press with less than 0.08 Pa
+
+[pelagic]  # the mud of the river, spread along the coast
+rate = 0
+composition = [0, 1]
+hemipelagic = 38.4  # m/ka at the shore: 187 m3 per m and year
+hemipelagic_composition = [0, 1]
+shore_length = 5000  # m
+full_depth = 1  # m

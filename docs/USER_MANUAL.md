@@ -73,7 +73,7 @@ south–north, `cellside` metres apart. In model coordinates, node
 (ix, iy) is at x = ix · cellside and y = iy · cellside. `[grid]`
 `xorigin`, `yorigin` and `rotation` place the grid in the world. The
 examples use 160 × 100 nodes; their cells are 100 m (a box of 16 × 10 km), or
-500 m or 1 km where a larger river needs a larger box. Only example 63 has
+200 m, 500 m or 1 km where a larger box is needed. Only example 63 has
 another grid: 200 × 80 nodes of 50 m.
 
 **Sediments.** A model has a few sediment types, each given by a grain
@@ -528,6 +528,9 @@ waves that move most of the sand:
 height = 1    # m
 period = 7    # s
 ```
+
+Example 64_shelf_mud_boundary shows the rule on the shelf off the Eel River,
+California: sand turns to mud at 71 m of water, measured are 55 m.
 
 **Bars in a rising sea.** A thin bar drowns when the sea rises, unless storm
 waves wash sand over it. Add an empty table `[overwash]` next to
@@ -1763,7 +1766,7 @@ course also in the place of a channel. The stored results come from macOS.
 |---|---|
 | Dispersion, rivers | 01 scree apron, 02 braided gravel sheet, 03 sinuous floodbelt, 04 bird's-foot lobes, 06 tidal funnel, 62 armoured gravel bed |
 | Turbidity currents | 13 basin-floor lobe, 14 gullied slope |
-| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit, 63 barrier coast in a rising sea |
+| Waves, longshore currents | 05 cuspate wavefront, 07 strandplain drift, 22 longshore spit, 63 barrier coast in a rising sea, 64 sand and mud on a shelf |
 | Sheet flow | 23 sheetflood fan delta, 40 fan-delta collapse |
 | Tides | 42 macrotidal estuary, 56 ria stability control |
 | Carbonate growth | 08 ooid ramp, 09 windward rim, 10 lagoon ring, 11 reef versus river, 12 pinnacle field, 24 reef gap fans, 48 carbonate factory ramp |

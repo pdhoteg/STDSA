@@ -265,14 +265,14 @@ writes the best fit to `best.csv`. See section 7 of
 
 ## Examples
 
-[`examples/`](examples/README.md) holds 63 runs, one for each classic
+[`examples/`](examples/README.md) holds 64 runs, one for each classic
 depositional setting, each with its nearest real-world analog and what to
 check:
 
 | Group | Examples |
 |---|---|
 | Alluvial and fluvial | coalescing alluvial fans · braided gravel plain · large river on a flood plain · sheetflood fan delta · armoured gravel bed |
-| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore spit · barrier coast in a rising sea · compacting mud delta |
+| Deltas and coasts | river-dominated delta · wave-dominated delta · tide-influenced delta · macrotidal estuary · strandplain · longshore spit · barrier coast in a rising sea · sand and mud on a wave-swept shelf · compacting mud delta |
 | Carbonates | ooid ramp · rimmed shelf · atoll · mixed reef–river shelf · pinnacle reefs · fringing reef cut by fan deltas · karstified platform · carbonate factory ramp · cemented platform top |
 | Deep water | basin-floor turbidite fan · gullied slope · fan-delta collapse · pelagic drape and CCD · silled-basin source rock |
 | Tectonic basins | half-graben lake · thrust-front foreland wedge · pull-apart trough · relay ramp rift · flexural sag delta · offset fan belt · listric rollover delta · blind thrust fold · footwall uplift gulf · fault-bend piggy-back basin · detachment fold growth strata · thrust range and foreland · thrust-load foredeep · orographic range rain · critical-taper wedge · trishear folded layers · thrust stack · salt withdrawal minibasins · backstripped shelf margin |
@@ -338,7 +338,7 @@ src/
                       ParaView, NetCDF, GRDECL,
                       ZMAP+/CPS-3 and CSV/XYZ export,
                       SEG-Y and LAS files
-examples/             63 example runs and their scripts
+examples/             64 example runs and their scripts
 tests/                ctest script and unit tests
 docs/
   USER_MANUAL.md      worked examples of every process and regime

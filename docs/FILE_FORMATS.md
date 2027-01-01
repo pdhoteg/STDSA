@@ -1657,7 +1657,8 @@ The limit of 0.08 Pa is a published value (Dunbar and Barrett 2005, as used
 by George and Hill 2008) and is not fitted. On the 14 coasts of George and
 Hill (2008) the boundary between sand and mud comes out 11 m from the measured
 depth (root mean square, without the Nepean): up to 20 m too deep on coasts
-with high waves, up to 12 m too shallow on calm ones. `mud_strength`, the
+with high waves (example 64, the shelf off the Eel River: 71 m, measured
+55 m), up to 12 m too shallow on calm ones. `mud_strength`, the
 30 %, the mixing and the settling speed are assumptions.
 
 The log ends with the volumes taken up, settled, left over the edges and
@@ -1670,7 +1671,7 @@ as a dense layer, and no mud carried into lagoons by tides.
 at balance, and the shoreline then advances by kilometres without a river.
 Start from a natural profile (example 05) unless this is wanted.
 
-Examples: 05, 07 (rivers and drift), 22 (spit, current), 63 (overwash), 08 to 11 (growth only).
+Examples: 05, 07 (rivers and drift), 22 (spit, current), 63 (overwash), 64 (mud), 08 to 11 (growth only).
 
 ## 4w. Rivers and lakes
 

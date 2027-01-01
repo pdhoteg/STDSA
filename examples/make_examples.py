@@ -7,7 +7,8 @@
 
 Each example folder gets run.toml, maps/*.grid, curves/*.toml and NOTE.md.
 All examples use the same grid: 160 x 100 nodes, 100 m cells (16 x 10 km;
-larger cells where RIVERS says so; 63: 200 x 80 nodes, 50 m cells), x west to
+larger cells where RIVERS says so; 63: 200 x 80 nodes, 50 m cells; 64:
+200 m cells), x west to
 east, y south to north. Unless stated, land is in the west and the basin in
 the east. Run from the repository folder:
 
@@ -3333,6 +3334,71 @@ def barrier_retreat():
         'full_depth = 0.8  # m\n')
 
 
+@example
+def shelf_mud_boundary():
+    # Land in the east, as at the analog. The depths off the coast are read
+    # from the map of Goff et al. (1996): 50 m of water 8 km from the coast,
+    # 90 m at 15.5 km, 150 m at 20 km, 200 m at 21.5 km; near the coast the
+    # beach profile of the sand (Dean 1987, as in natural_shelf) to 20 m
+    d = 26 - XK * 2                                    # km, cells of 200 m
+    beach = 0.067 * 1.6 ** 0.44 * (np.maximum(d, 0) * 1e3) ** (2 / 3)
+    far = np.interp(d, [3.5, 8, 15.5, 20, 21.5, 26],
+                    [20, 50, 90, 150, 200, 350])
+    z = np.where(d < 0, -10 * d,
+                 -np.where(beach < 20, beach, np.maximum(far, 20)))
+    z = z + noise(0.1, 64, 4) * np.clip(d / 4, 0, 1)
+    return dict(
+        title='Sand and mud on a shelf with high waves',
+        process='an open shelf and the upper slope, 32 km across and 20 km '
+                'along the coast in cells of 200 m, land in the east. '
+                'Depths are read from a published map of the analog. The '
+                'waves are the mean ones of the analog, 2.4 m and 11.1 s, '
+                'half the time from 20° to either side of straight onto the '
+                'coast (directions assumed). The run lasts 100 years, as the '
+                'measured rates of the analog do, at a constant sea level. '
+                'The river mud comes as a rain along the whole coast, 187 m3 '
+                'per metre of coast and year, because currents that carry it '
+                'along the shelf are not in the model: 14 Mt a year '
+                '(Sommerfield and Nittrouer 1999), halved after Warrick '
+                '(2014), over the 30 km of the flood deposit of 1995 '
+                '(Wheatcroft et al. 1996). The distance over which the rain '
+                'falls off (5 km) and the start bed, 10 m of sand of 0.15 mm '
+                'with 5 % mud, are assumed',
+        analog='the shelf off the Eel River, northern California, USA '
+               '(George and Hill 2008; Sommerfield and Nittrouer 1999)',
+        check='**Where sand turns to mud:** at 71 m of water in the run. '
+              'Measured: 55 m (George and Hill 2008), 50 to 60 m (Wiberg '
+              '2000). **The run is about 16 m too deep.** Nothing is fitted: '
+              'the limit of 0.08 Pa and the mean waves are published values. '
+              'With a limit of 0.1 Pa the boundary lies at 63 m. Without the '
+              'table [wave_mud] the floor is mud from 10 m of water outward. '
+              'The depth stays within 0.2 m with half the cells, half the '
+              'steps, less than half the mud, ten times the time, storms of '
+              '6 and 12 m, or waves from 40° to the side. '
+              '**Not as in the analog:** the shelf keeps 86 % of the mud; '
+              'measured are about 20 % (Sommerfield and Nittrouer 1999) to '
+              '50 % (Warrick 2014). So mud piles up too fast just below the '
+              'boundary: 5 cm a year, measured 0.5 to 1.4; at the edge of '
+              'the shelf 0.4 cm a year, measured 0.2 to 0.3. Currents along '
+              'the shelf and dense mud that flows down the slope, which '
+              'spread the mud in nature, are not in the model.',
+        cell=200,
+        maps={'bathymetry': ('BATHYMETRY', z)},
+        curves={},
+        toml=_sed([0.15, 0.02], [0.95, 0.05]) +
+        '[[start_layer]]  # loose ground\n'
+        'thickness = 10  # m\nfractions = [0.95, 0.05]\n' +
+        _time(0.005, 20, 0) +
+        _wave_climate([[250, 2.4, 11.1, 0.5], [290, 2.4, 11.1, 0.5]]) +
+        '[wave_mud]  # mud rests where the mean waves press with less than '
+        '0.08 Pa\n'
+        '[pelagic]  # the mud of the river, spread along the coast\n'
+        'rate = 0\ncomposition = [0, 1]\n'
+        'hemipelagic = 38.4  # m/ka at the shore: 187 m3 per m and year\n'
+        'hemipelagic_composition = [0, 1]\n'
+        'shore_length = 5000  # m\nfull_depth = 1  # m\n')
+
+
 ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'birdsfoot_lobes', 'cuspate_wavefront', 'tidal_funnel',
          'strandplain_drift', 'ooid_ramp', 'windward_rim', 'lagoon_ring',
@@ -3359,7 +3425,8 @@ ORDER = ['scree_apron', 'braided_gravel_sheet', 'sinuous_floodbelt',
          'gulf_rift_checkpoints', 'ria_stability_control',
          'deltaic_reservoir_export', 'shelf_sediment_budget',
          'imported_fault_interpretation', 'shelf_systems_tracts',
-         'pinnacle_depth_imaging', 'barrier_retreat']
+         'pinnacle_depth_imaging', 'barrier_retreat',
+         'shelf_mud_boundary']
 
 
 def folder(i, name):
