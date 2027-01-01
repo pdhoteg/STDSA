@@ -242,6 +242,10 @@ def _wave(az, height, period, factor=1.0, sed=None):
 
 # Sand along the coast, to the depth that follows from the waves
 DRIFT = '[longshore_drift]\n'
+# Mud rests only where the mean waves let it (examples 05 and 07)
+MUD = ('[wave_mud]  # mud rests where the mean waves let it\n'
+       'height = 1.0  # m, mean waves (assumed)\n'
+       'period = 7  # s\n')
 
 
 def _wave_climate(rows):
@@ -404,24 +408,27 @@ def cuspate_wavefront():
                 'along the coast. The shelf slope is that of the analog; the '
                 'beach profile above 10 m of water is an assumption',
         analog='Sao Francisco delta, Brazil',
-        check='A pointed delta: the shoreline builds out 2.1 km on average '
-              'in 1 ka, 3.7 km at the river mouth (y = 4.1 km), 1.1 km near '
-              'the south edge and 1.9 km near the north edge. Waves carry '
-              'the river sand to both '
-              'sides, up to 75 000 m3 a year in the last step (DRIFT_MAP), '
-              'into ridges with lagoons between them. The lagoons stay open, '
-              'as waves do not wash over the ridges here. The deposit (0.40 '
-              'km3) is up to 15 m thick, 35 % sand. The place of single '
-              'ridges and of the mouth depends on the smallest details of '
-              'the start bed; the form and the volume do not. The steps of '
-              '50 years are needed: with 100 years about a quarter more new '
-              'land forms.',
+        check='A smooth, pointed delta: the shoreline builds out 0.8 km on '
+              'average in 1 ka, 1.5 km at the river mouth (y = 5.9 km) and '
+              '0.1 to 0.3 km near the edges; 7.6 km2 of new land. Most of '
+              'it forms in the first 200 years. Then the waves carry nearly '
+              'all the river sand away to both sides, up to 130 000 m3 a '
+              'year (DRIFT_MAP), and over the edges of the grid. The delta '
+              '(0.07 km3 above 12 m of water) is 90 % sand and up to 13 m '
+              'thick. The waves keep new mud off the open floor down to '
+              'about 25 m of water (wave_mud, mean waves of 1 m and 7 s, '
+              'assumed); beyond it lies mud. The river and the waves take '
+              'turns 8 times in a step of 50 years ([time] rounds). With 16 '
+              'rounds the new land differs by 2 %. With one round the river '
+              'builds too far before the waves can move the sand: the coast '
+              'becomes ragged, with lagoons, and twice as much land forms.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.05, 20, 0) +
+        _rounds(8, 'the river and the waves take turns more often') +
         _disp(0.04) + _channel(src, rework=0.05, comment='trunk river') +
         _wave_climate([[120, 1.5, 7, 0.02], [90, 2.0, 7, 0.04],
-                       [60, 1.5, 7, 0.02]]) + DRIFT)
+                       [60, 1.5, 7, 0.02]]) + DRIFT + MUD)
 
 
 @example
@@ -472,23 +479,31 @@ def strandplain_drift():
                 'and the shelf are assumptions: no measurements of the '
                 'analog were found',
         analog='Nayarit strandplain, Pacific coast of Mexico',
-        check='The waves carry the river sand to the north: the coast north '
-              'of the river mouths builds out 1.7 to 2.6 km in 3 ka, that '
-              'near the south edge less than 1 km; 1.8 km on average, about '
-              '0.6 m a year (the dated ridges of the analog advanced 1.8 to '
-              '6 m a year). The new land in the north is a row of ridges '
-              'with lagoons between them. The deposit (0.45 km3) is 32 % '
-              'sand and up to 15 m thick. The last river mouth, at y = 3.7 '
-              'km, still builds a narrow point into the sea, 3.8 km from the '
-              'first coast. The place of single ridges and mouths depends on '
-              'the smallest details of the start bed.',
+        check='The coast builds out 6.1 km on average in 3 ka and stays '
+              'nearly straight: 5.5 km in the south, 6.7 km in the north. '
+              'That is 2 m a year, 3 m a year in the first 600 years; the '
+              'dated ridges of the analog advanced 1.8 to 6 m a year. This '
+              'is no test: the sand from outside (sand_balance, 20 m3 per m '
+              'of coast and year) was chosen to give such an advance, as no '
+              'measured amount was found. It stands for the sand that the '
+              'real coast gets from its neighbours and from the shelf. '
+              'Without the river the same supply gives 4.5 km. The deposit '
+              '(1.09 km3) is 87 % sand and up to 20 m thick; the waves keep '
+              'mud off the open floor (wave_mud, mean waves of 1 m and 7 s, '
+              'assumed). Single ridges are narrower than a cell and do not '
+              'show. The river and the waves take turns 8 times in a step '
+              'of 100 years ([time] rounds); with 16 or 32 rounds the new '
+              'land differs by about 1 %, with one round it is 10 % more.',
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves=_curves('disp_level'),
         toml=_sed(CLASTIC, [0.0, 0.5, 0.5]) + _time(0.1, 30, 0) +
+        _rounds(8, 'the river and the waves take turns more often') +
         _disp(0.05) + _channel(src, rework=0.05, comment='feeder river') +
         _wave_climate([[150, 1.5, 9, 0.02], [135, 1.5, 9, 0.05],
                        [110, 1.5, 9, 0.05], [90, 1.5, 9, 0.03],
-                       [60, 1.5, 9, 0.01]]) + DRIFT)
+                       [60, 1.5, 9, 0.01]]) + DRIFT +
+        'sand_balance = 20  # m3 per m of coast and year, a gain; fitted\n' +
+        MUD)
 
 
 # 3 ------------------------------------------------------------- carbonates

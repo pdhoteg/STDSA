@@ -22,6 +22,7 @@ step_duration = 0.1  # ka
 step_count = 30  # 3 ka in all
 sealevel = 0  # m
 sealevel_curve = [[0, 0]]  # constant
+rounds = 8  # the river and the waves take turns more often
 
 [[dispersion]]
 diffusivity = [405.9, 759.2, 1624]  # m2/ka, one per grain class
@@ -45,3 +46,8 @@ sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time
 ]
 
 [longshore_drift]
+sand_balance = 20  # m3 per m of coast and year, a gain; fitted
+
+[wave_mud]  # mud rests where the mean waves let it
+height = 1.0  # m, mean waves (assumed)
+period = 7  # s

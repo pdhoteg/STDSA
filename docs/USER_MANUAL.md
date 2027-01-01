@@ -111,7 +111,8 @@ each step:
 
 This mirrored order keeps the error of the step small. `[time] rounds = 2`
 does all of it twice in a step, each time over half of it, for processes
-that depend strongly on each other, such as waves and growing reefs.
+that depend strongly on each other, such as waves and growing reefs, or a
+river mouth and waves (chapter 6).
 `python examples/step_error.py 12` shows how much an example changes when
 its rounds are doubled.
 
@@ -497,6 +498,10 @@ sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time
 ]
 
 [longshore_drift]
+
+[wave_mud]  # mud rests where the mean waves let it
+height = 1.0  # m, mean waves (assumed)
+period = 7  # s
 ```
 
 Waves 2 m high come from the east (azimuth 90°) for 4 % of the time, and
@@ -512,11 +517,20 @@ become ragged, and the log warns. Keep a river mouth some kilometres away
 from the edges of the grid: a delta that reaches an edge draws sand in over
 it. Check the result with steps half as long.
 
-**A coast that loses sand.** `sand_balance` in `[longshore_drift]` gives what
-the coast gains or, if negative, loses to its neighbours, in m³ per metre of
-coast and year. The edges of the grid then bring no sand of their own. For a
-bar that moves landward over soft ground use it together with
-`[[start_layer]]`: over rock the bar finds no new sand and breaks up.
+**A river mouth under waves needs short turns.** In each round of a step the
+river builds first and the waves work after it. If the river can fill more
+than about ten cells of sea in one round, it builds land that the waves would
+have carried away: the coast becomes ragged, and too much land forms. Raise
+`[time] rounds` until the coast stays the same when you double it. Example 05
+needs `rounds = 8` in steps of 50 years, example 07 in steps of 100 years.
+
+**A coast that gains or loses sand.** `sand_balance` in `[longshore_drift]`
+gives what the coast gains or, if negative, loses to its neighbours, in m³
+per metre of coast and year. The edges of the grid then bring no sand of
+their own. For a bar that moves landward over soft ground use it together
+with `[[start_layer]]`: over rock the bar finds no new sand and breaks up. A
+positive value feeds the coast: example 07 stands for a short piece of a long
+coast that gets sand from its neighbours and from the shelf.
 
 **Mud on the shelf.** Add a table `[wave_mud]` if mud should settle only
 where waves leave it in peace: below some depth, or in shelter. Give the mean
@@ -531,6 +545,7 @@ period = 7    # s
 
 Example 64_shelf_mud_boundary shows the rule on the shelf off the Eel River,
 California: sand turns to mud at 71 m of water, measured are 55 m.
+Examples 05 and 07 use it on coasts with a river.
 
 **Bars in a rising sea.** A thin bar drowns when the sea rises, unless storm
 waves wash sand over it. Add an empty table `[overwash]` next to
@@ -585,7 +600,8 @@ the spit is flat, at the sea level: nothing is built above it.
 - Change the wave heights.
 - Raise `[stability] wave_height_tolerance` to 0.3 for a faster, less
   accurate run.
-- Example 07 has mostly oblique waves on a coast with a small river.
+- Example 07 has mostly oblique waves on a coast with a small river and sand
+  from outside.
 
 ## 7. Sheet flow
 
