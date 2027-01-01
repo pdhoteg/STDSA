@@ -14,7 +14,15 @@ file = "examples/63_barrier_retreat/maps/bathymetry.grid"
 
 [sediments]
 diameters = [0.25, 0.02]  # mm
-base_fractions = [0.3, 0.7]
+base_fractions = [0.2, 0.8]
+
+[[start_layer]]  # loose ground, the upper layer first
+thickness = 6  # m
+fractions = [0.2, 0.8]
+
+[[start_layer]]
+thickness = 20  # m
+fractions = [0.75, 0.25]
 
 [time]
 start = 0
@@ -30,6 +38,7 @@ sources = [  # azimuth (deg, from), height Hs (m), period (s), share of the time
 ]
 
 [longshore_drift]
+sand_balance = -0.5  # m3 per m of coast and year, a loss; fitted
 
 [overwash]  # width 200 m, crest 2 m, at most 5 m3 per m and year
 

@@ -5,14 +5,14 @@ rift lakes, sinking margins, eroding uplands and sea-level cycles. Each one name
 says what to look for in the result, so you can check the model against geology
 you know.
 
-All examples use the same grid of nodes. The size of the box and the time span
+All examples but 63 use the same grid of nodes. The size of the box and the time span
 follow the river of the example, so that the box fills in the time nature takes;
 each note gives them with the source of its river values, or says that they are
 assumed:
 
 | | |
 |---|---|
-| Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north). Examples with a larger river: 500 m cells (80 × 50 km) in 11, 18, 19, 20, 42, 46, 50, 51, 52, 54, 57, 58, 60; 1 km cells (160 × 100 km) in 03, 06, 25, 27. A narrow bar: 50 m cells (8 × 5 km) in 63 |
+| Grid | 160 × 100 nodes, 100 m cells (16 km west–east × 10 km south–north). Examples with a larger river: 500 m cells (80 × 50 km) in 11, 18, 19, 20, 42, 46, 50, 51, 52, 54, 57, 58, 60; 1 km cells (160 × 100 km) in 03, 06, 25, 27. A narrow bar: 200 × 80 nodes, 50 m cells (10 × 4 km) in 63 |
 | Time | 100 ka unless listed, in 12 to 100 steps. Shortened to what the river needs to fill its box, or longer: 02 5 ka, 03 5 ka, 04 0.045 ka, 05 8 ka, 06 1 ka, 07 6 ka, 11 10 ka, 19 20 ka, 25 1 ka, 27 200 ka, 39 200 ka, 42 10 ka, 45 200 ka, 46 200 ka, 50 7 ka, 51 7 ka, 52 200 ka, 55 120 ka, 56 8 ka, 57 60 ka, 58 60 ka, 60 110 ka, 62 5 ka. Without rivers: 63 4.6 ka; 34–36, 43, 44, 47 500 ka; 37 600 ka; 38 250 ka; 41, 49 200 ka |
 | Orientation | x west → east, y south → north; land in the west unless stated |
 | Sediments | gravel 2 mm, sand 0.25 mm, mud 0.02 mm, plus carbonate (1 mm) grown in place; 13 and 14: sand 0.25 and 0.12 mm, mud 0.02 mm |
@@ -83,7 +83,7 @@ assumed:
 | [60_shelf_systems_tracts](60_shelf_systems_tracts/NOTE.md) | **Shelf systems tracts**: a mud-rich river builds a delta into a shallow bay through a stillstand, a 2 m fall, a lowstand, a rise and a second stillstand; `[sequence]` measures the shoreline in every step, names the systems tract (HST, FSST, LST, TST, HST) and the key surfaces (BSFR, SB, MRS, MFS), and maps the accommodation, A/S and the tract of every layer | Dispersion · Rivers · Tectonics · Sequence | shoreline trajectories and systems tracts of late Quaternary shelf deltas (Rhone, Po) |
 | [61_pinnacle_depth_imaging](61_pinnacle_depth_imaging/NOTE.md) | **Pinnacle depth imaging**: isolated reefs keep up with a 60 m rise on a drowning ramp; a dip line through three of them and a cube around one are modelled as zero-offset seismic (exploding reflector) and migrated to depth with PSPI: the velocity pull-up under the reefs in time is gone in depth | Dispersion · Growth · Compaction · Synthetic seismic · Depth migration | seismic imaging of Silurian pinnacle reefs (Michigan Basin) and Miocene build-ups (Central Luconia) |
 | [62_armoured_gravel_bed](62_armoured_gravel_bed/NOTE.md) | **Armoured gravel bed**: a gravel-sand river on a steep plain with a thin active layer (`[sediments] active_layer`): the beds of the river are an armour of gravel, and the result is written in 64 bits (`output_bits`) | Dispersion · Rivers · Active layer | downstream fining and armour of gravel-bed rivers (Allt Dubhaig, Scotland; Canterbury Plains, New Zealand) |
-| [63_barrier_retreat](63_barrier_retreat/NOTE.md) | **Barrier coast in a rising sea**: storm waves wash sand over a thin bar (`[overwash]`), which stays above a sea that rises 6.6 m in 4.6 ka and moves landward | Waves · Longshore drift · Overwash · Pelagic rain (lagoon mud) · Sea-level curve | Metompkin Island, Virginia, USA |
+| [63_barrier_retreat](63_barrier_retreat/NOTE.md) | **Barrier coast in a rising sea**: storm waves wash sand over a thin bar (`[overwash]`), which stays above a sea that rises 6.6 m in 4.6 ka and moves 3.3 km landward over loose ground (`[[start_layer]]`) while the coast loses sand (`sand_balance`) | Waves · Longshore drift · Overwash · Pelagic rain (lagoon mud) · Sea-level curve | Metompkin Island, Virginia, USA |
 
 Each folder holds:
 

@@ -1606,8 +1606,9 @@ coast, good to a factor of 2 or 3. One rate stands for all storms; it does
 not follow from the wave heights. `crest_height` is from Nienhuis and
 Lorenzo-Trueba (2019), `width` a common value of such models. The law is not
 yet confirmed by an independent coast: in example 63 (Metompkin Island,
-Virginia) the bar stands as in nature but moves landward 2 to 4 times too
-slowly, with a `rate` of 5 and of 10.
+Virginia) the bar stands and moves landward about as in nature, but with a
+`sand_balance` that is fitted to that coast. A `rate` of 10 in place of 5
+changes its way by 2 %.
 
 `OVERWASH_MAP` gives the thickness washed over in each step (m). The log ends
 with the volumes and the greatest length of coast that had bars.

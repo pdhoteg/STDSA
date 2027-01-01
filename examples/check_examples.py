@@ -175,6 +175,8 @@ class Result:
             elif k == 'CEMENT_FRACTION':
                 self.cement = v                    # (n-1, nx, ny), 0-1
         self.steps = steps
+        # Surface at the start of the run: above the loose start layers, if any
+        self.start = 0
         names = RIVER_NAMES if max(self.diam) in (8, 20) else TYPE_NAMES
         self.names = [names.get(round(d, 3), f'{d:g} mm')
                       for d in self.diam]
@@ -270,19 +272,20 @@ def shoreline_x(top, sea, cellside):
 
 
 def measures(r):
-    th = r.thickness()
+    k0 = r.start
+    th = r.thickness()[k0:]
     tot = th.sum(axis=0)
     cs = r.cellside
     vol = th.clip(0).sum() * cs * cs
     comp = []
     for i, name in enumerate(r.names):
-        v = (th.clip(0) * r.frac[1:, i]).sum() * cs * cs
+        v = (th.clip(0) * r.frac[k0 + 1:, i]).sum() * cs * cs
         comp.append((name, v / vol if vol else 0))
-    eroded = np.minimum(r.steps[-1]['top'] - r.steps[0]['top'],
+    eroded = np.minimum(r.steps[-1]['top'] - r.steps[k0]['top'],
                         0).sum() * cs * cs
     m = {
-        'time span (ka)': f'{r.time[0]:g} to {r.time[-1]:g}',
-        'sea level (m)': f'{r.sea[0]:g} to {r.sea[-1]:g}',
+        'time span (ka)': f'{r.time[k0]:g} to {r.time[-1]:g}',
+        'sea level (m)': f'{r.sea[k0]:g} to {r.sea[-1]:g}',
         'deposit volume (km3)': f'{vol / 1e9:.3f}',
         'net erosion volume (km3)': f'{-eroded / 1e9:.3f}',
         'area with > 1 m deposit (km2)':
@@ -291,16 +294,16 @@ def measures(r):
         'composition': ', '.join(f'{n} {p * 100:.0f} %' for n, p in comp),
     }
     if r.prov is not None:
-        part = [(t, (th.clip(0) * r.prov[1:, i]).sum() * cs * cs)
+        part = [(t, (th.clip(0) * r.prov[k0 + 1:, i]).sum() * cs * cs)
                 for i, t in enumerate(r.sources)]
         m['provenance (km3, part)'] = ', '.join(
             f'{t} {v / 1e9:.3f} ({v / vol * 100:.0f} %)' if vol else t
             for t, v in part)
-        s = r.prov[1:].sum(axis=1)
+        s = r.prov[k0 + 1:].sum(axis=1)
         dep = th > 0.01
         m['provenance parts sum to 1'] = \
             f'within {np.abs(s[dep] - 1).max():.1e}' if dep.any() else 'n/a'
-    s0 = shoreline_x(r.abs_top[0], r.sea[0], cs)
+    s0 = shoreline_x(r.abs_top[k0], r.sea[k0], cs)
     s1 = shoreline_x(r.abs_top[-1], r.sea[-1], cs)
     if np.isfinite(s0) and np.isfinite(s1):
         m['mean shoreline x (km)'] = f'{s0:.2f} to {s1:.2f} ' \
@@ -389,11 +392,12 @@ def figure(r, name, path):
     ext = [0, r.nx * cs, 0, r.ny * cs]
     xk = np.arange(r.nx) * cs
     yk = np.arange(r.ny) * cs
-    th = r.thickness()
+    k0 = r.start
+    th = r.thickness()[k0:]
     tot = th.sum(axis=0)
     rgb = colours(r)
     w = np.clip(th, 0, None)
-    mean_rgb = (rgb * w[..., None]).sum(0) / np.maximum(w.sum(0), 1e-6)[..., None]
+    mean_rgb = (rgb[k0:] * w[..., None]).sum(0) / np.maximum(w.sum(0), 1e-6)[..., None]
     mean_rgb[tot < 0.2] = 1.0
     ysec, xsec = section(name, r.cellside)
     iy = min(int(round(ysec / cs)), r.ny - 1)
@@ -402,7 +406,7 @@ def figure(r, name, path):
     fig = plt.figure(figsize=(14, 9.5))
     gs = fig.add_gridspec(3, 3, height_ratios=[1, 1, 1.1])
     ax = [fig.add_subplot(gs[0, i]) for i in range(3)]
-    for a, k, t in ((ax[0], 0, 'Initial surface'),
+    for a, k, t in ((ax[0], k0, 'Initial surface'),
                     (ax[1], -1, 'Final surface')):
         z = r.abs_top[k].T
         im = a.imshow(z, origin='lower', extent=ext, cmap='terrain',
@@ -422,7 +426,7 @@ def figure(r, name, path):
 
     a = fig.add_subplot(gs[1, 0])
     if r.toc is not None:  # Organic matter: TOC instead of composition
-        toc = (r.toc[1:] * w).sum(0) / np.maximum(w.sum(0), 1e-6)
+        toc = (r.toc[k0 + 1:] * w).sum(0) / np.maximum(w.sum(0), 1e-6)
         toc = np.ma.masked_where(tot < 0.2, toc)
         im = a.imshow(toc.T, origin='lower', extent=ext, cmap='YlOrBr',
                       vmin=0, vmax=max(float(np.percentile(
@@ -2067,6 +2071,8 @@ def main(argv):
             print(f'{name}: no result yet')
             continue
         r = Result(res)
+        with open(os.path.join(HERE, name, 'run.toml')) as f:
+            r.start = sum(ln.startswith('[[start_layer]]') for ln in f)
         print(f'\n{name}')
         for k, v in measures(r).items():
             print(f'  {k:34s} {v}')

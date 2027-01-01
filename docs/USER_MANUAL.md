@@ -73,7 +73,8 @@ south–north, `cellside` metres apart. In model coordinates, node
 (ix, iy) is at x = ix · cellside and y = iy · cellside. `[grid]`
 `xorigin`, `yorigin` and `rotation` place the grid in the world. The
 examples use 160 × 100 nodes; their cells are 100 m (a box of 16 × 10 km), or
-500 m or 1 km where a larger river needs a larger box.
+500 m or 1 km where a larger river needs a larger box. Only example 63 has
+another grid: 200 × 80 nodes of 50 m.
 
 **Sediments.** A model has a few sediment types, each given by a grain
 diameter (`[sediments] diameters`, mm). Coarse grains move less readily
@@ -524,9 +525,11 @@ the sea and move landward, with at most 5 m³ per metre of coast and year.
   0.2 m.
 - Keep the waves mostly within about 40° of straight onto the coast.
 - The amount is measured on one coast only: try half and twice the `rate`.
-- The bar may move too slowly. In example 63_barrier_retreat it moves 1 km in
-  4600 years; its analog, Metompkin Island in Virginia, is taken to have moved
-  about 4 km, and at least 2 km.
+- The sand that the coast loses to its neighbours sets how fast the bar moves.
+  In example 63_barrier_retreat it moves 3.3 km in 4600 years with a
+  `sand_balance` of -0.5 and 1.6 km with 0; its analog, Metompkin Island in
+  Virginia, is taken to have moved about 4 km, and at least 2 km. The value is
+  fitted to that coast. With too great a loss the bar breaks up.
 
 **The start surface matters.** Waves fill a shelf that is shallower than the
 beach profile of its sand, and the shoreline then advances by kilometres

@@ -7,8 +7,9 @@
 
 Each example folder gets run.toml, maps/*.grid, curves/*.toml and NOTE.md.
 All examples use the same grid: 160 x 100 nodes, 100 m cells (16 x 10 km;
-larger cells where RIVERS says so, 50 m in 63), x west to east, y south to north. Unless stated, land is in the west and the
-basin in the east. Run from the repository folder:
+larger cells where RIVERS says so; 63: 200 x 80 nodes, 50 m cells), x west to
+east, y south to north. Unless stated, land is in the west and the basin in
+the east. Run from the repository folder:
 
     build/STDSA examples/<name>/run.toml
 """
@@ -63,9 +64,9 @@ def smooth(a, passes):
     return a
 
 
-def noise(amp, seed, passes=8):
+def noise(amp, seed, passes=8, shape=(NX, NY)):
     """Smooth random relief, standard deviation amp (m)"""
-    r = smooth(np.random.default_rng(seed).standard_normal((NX, NY)), passes)
+    r = smooth(np.random.default_rng(seed).standard_normal(shape), passes)
     return r / r.std() * amp
 
 
@@ -107,10 +108,10 @@ def valley(y0, depth, width, x0=-1.0, x1=99.0, taper=1.0):
 
 def write_grid(path, name, z, cell=CS):
     z = np.asarray(z, float)
-    assert z.shape == (NX, NY), z.shape
+    nx, ny = z.shape
     with open(path, 'w') as f:
-        f.write(f'NX = {NX}\nNY = {NY}\nCELLSIDE = {cell:g}\n{name} =\n')
-        for iy in range(NY):
+        f.write(f'NX = {nx}\nNY = {ny}\nCELLSIDE = {cell:g}\n{name} =\n')
+        for iy in range(ny):
             f.write(' '.join(f'{v:.2f}' for v in z[:, iy]) + '\n')
 
 
@@ -3267,50 +3268,61 @@ def pinnacle_depth_imaging():
 
 @example
 def barrier_retreat():
-    # A bar 200 m wide and 1 m high at x = 5.5 km; seaward the beach profile
+    # A bar 200 m wide and 1 m high at x = 7 km; seaward the beach profile
     # to 6.5 m of water, then the plane of the ground, which falls 1.65 m per
-    # km; behind the bar the ground rises landward at the same slope
-    cell, shore, slope = 50, 5500, 1.65e-3
-    x = X * cell / CS - shore                          # m, seaward
+    # km; behind the bar the ground rises landward at the same slope. The box
+    # is longer than the others across the coast: the bar moves far
+    cell, shore, slope, shape = 50, 7000, 1.65e-3, (200, 80)
+    x = (np.arange(shape[0]) * cell - shore)[:, None] * np.ones(shape)
     a = 0.067 * 2.874 ** 0.44                          # as in natural_shelf
-    y = np.maximum(x, 0)
+    y = np.maximum(x, 0)                               # m, seaward
     toe = (6.5 / a) ** 1.5
     sea = -np.where(y < toe, a * y ** (2 / 3), 6.5 + (y - toe) * slope)
-    back = -0.6 + slope * (-200 - x) + noise(0.03, 63, 4)
+    back = -0.6 + slope * (-200 - x) + noise(0.03, 63, 4, shape)
     z = np.where(x >= 0, sea, np.where(x > -200, 1.0, back))
     return dict(
         title='Barrier coast in a rising sea',
-        process='a thin sandy bar with a lagoon behind it; the sea rises '
+        process='a thin sandy bar with a lagoon behind it, 10 km across and '
+                '4 km along the coast in cells of 50 m; the sea rises '
                 '1.44 mm a year for 4.6 ka, 6.6 m in all, as peat below the '
                 'lagoon of the analog shows. Storm waves wash sand over the '
                 'bar. The slope of the ground (1.65 m per km) and the depth '
                 'of the shoreface (6.5 m) are those of the analog; waves of '
                 '0.72 m give this depth. The period, the directions and the '
-                'share of the time of the waves (10 %) and the 30 % sand of '
-                'the ground are assumed. Mud settles in the lagoon, at most '
-                '1.6 mm a year',
+                'share of the time of the waves (10 %) are assumed. Two loose '
+                'layers lie under the start surface: 6 m of mud with 20 % sand '
+                'over 20 m with 75 % sand (assumed). The coast loses 0.5 m3 of '
+                'sand per metre and year to its neighbours. This loss is '
+                'fitted to the analog, not measured. Mud settles in the '
+                'lagoon, at most 1.6 mm a year',
         analog='Metompkin Island, Virginia, USA (Brenner, thesis, Virginia '
                'Coast Reserve)',
-        check='The bar stands along the whole coast to the end, about 180 m'
-              ' wide and 2 m high, and moves 0.9 to 1.05 km landward in 4.6'
-              ' ka (0.22 m a year); the shore of the mainland moves 4 km. '
-              '**This bar is too slow.** The analog is taken to have moved '
-              'about 4 km in the same time, and at least 2 km (Brenner). '
-              'Twice the overwash rate changes the way by less than 5 % in '
-              'trial runs, so the rate is not the cause. Likely causes, not'
-              ' tested one by one: 2 to 5 m of mud and sand stay on the '
-              'shelf in front of the bar, there are no tidal inlets, and '
-              'the lagoon gets 2.3 m deep behind the bar (analog: 0.4 m). '
-              'Without the table [overwash] only narrow, ragged remains of '
-              'the bar are left at about the sea level. OVERWASH_MAP shows '
+        check='The bar stands along the whole coast to the end, about 105 m'
+              ' wide and 1.9 m high, and moves 3.3 km landward in 4.6 ka '
+              '(0.72 m a year). The analog is taken to have moved about 4 '
+              'km in the same time, and at least 2 km (Brenner). **The loss'
+              ' of sand is fitted to this coast**, so the run shows that '
+              'the model can reproduce such a bar; it does not confirm the '
+              'speed. Trial runs: 1.6 km without a loss, 2.6 km with a loss'
+              ' of 0.25; with 0.75 the bar breaks up, as it does without '
+              'the table [overwash]. Steps half as long or twice the '
+              'overwash rate change the way by 2 %. Not as in the analog: '
+              'the lagoon is 0.9 m deep behind the bar (analog: 0.4 m), and'
+              ' there are no tidal inlets. Up to 4.5 m of sediment stays on'
+              ' the shelf seaward of the first shore. OVERWASH_MAP shows '
               'the sand washed over in each step. The sea rises 0.07 m in a'
               ' step; above 0.2 m the log warns.',
         cell=cell,
         maps={'bathymetry': ('BATHYMETRY', z)},
         curves={'sealevel': ([[0, 0], [4.6, 6.624]],
                              'sea level (time ka, m): 1.44 mm a year')},
-        toml=_sed([0.25, 0.02], [0.3, 0.7]) + _time(0.05, 92, 0, 'sealevel') +
+        toml=_sed([0.25, 0.02], [0.2, 0.8]) +
+        '[[start_layer]]  # loose ground, the upper layer first\n'
+        'thickness = 6  # m\nfractions = [0.2, 0.8]\n'
+        '[[start_layer]]\nthickness = 20  # m\nfractions = [0.75, 0.25]\n' +
+        _time(0.05, 92, 0, 'sealevel') +
         _wave_climate([[70, 0.72, 9, 0.05], [110, 0.72, 9, 0.05]]) + DRIFT +
+        'sand_balance = -0.5  # m3 per m of coast and year, a loss; fitted\n'
         '[overwash]  # width 200 m, crest 2 m, at most 5 m3 per m and year\n'
         '[pelagic]  # mud that settles in the lagoon\n'
         'rate = 0\ncomposition = [0, 1]\n'
