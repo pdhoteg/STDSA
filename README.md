@@ -21,6 +21,7 @@ stratigraphy that can be cut, mapped and exported.
 | Wave currents | maps of the longshore current driven by waves breaking at an angle to the shore |
 | Longshore drift | sand and gravel carried along the coast by the waves: spits, one-sided deltas and straightened coasts; volumes close per grain class |
 | Overwash | storm waves carry sand over thin bars into the water behind them, so that a barrier stays above a rising sea and moves landward |
+| Mud under waves | waves keep mud moving in shallow water; it comes to rest below the depth that the mean waves stir, or in shelter |
 | Sheet flow | unconfined flow from source areas spreading downhill: erosion, sorted deposition, and a sediment plume where it reaches the sea |
 | Tides | currents from the tidal prism draining through estuaries and bays: channels scoured to fit the prism, sand kept near the channels and mud settling on the flats; peak velocity map |
 | Stream power | rivers fed by rain on all the land, cutting valleys into rising ground (detachment-limited incision, solved implicitly) and carrying the debris to fans, lakes and the sea; orographic rain (more with height and on slopes facing the wind) |

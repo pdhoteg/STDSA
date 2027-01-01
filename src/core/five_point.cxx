@@ -58,7 +58,7 @@ void FivePoint::multiply(const std::vector<double>& p,
   }
 }
 
-void FivePoint::factor() {
+void FivePoint::factor(double dropped) {
   const long n = static_cast<long>(nx) * ny;
   pivot_.assign(n, 0.0);
   for (long i = 0; i < n; ++i) {
@@ -66,6 +66,14 @@ void FivePoint::factor() {
     double d = diag[i];
     if (ix > 0) d -= east[i - 1] * east[i - 1] / pivot_[i - 1];
     if (i >= nx) d -= north[i - nx] * north[i - nx] / pivot_[i - nx];
+    if (dropped > 0.0) {
+      // Each earlier node couples its east and its north neighbour; the
+      // factor has no place for that, so both pivots get it
+      if (ix > 0 && i - 1 + nx < n)
+        d -= dropped * east[i - 1] * north[i - 1] / pivot_[i - 1];
+      if (i >= nx && ix + 1 < nx)
+        d -= dropped * north[i - nx] * east[i - nx] / pivot_[i - nx];
+    }
     pivot_[i] = d;
   }
 }

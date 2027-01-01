@@ -613,6 +613,7 @@ private:
   bool readWaveCurrents(const Value& v);
   bool readLongshoreDrift(const Value& v);
   bool readOverwash(const Value& v);
+  bool readWaveMud(const Value& v);
   bool readCompaction(const Value& v);
   bool readBackstrip(const Value& v);
   bool readSynthetic(const Value& root);
@@ -640,7 +641,7 @@ bool RunReader::read(Value root) {
     "stream_power", "hillslope", "slope_failure", "karst", "cementation", "pelagic", "organic", "salt", "backstrip", "bedrock_unit", "maps", "thrust_sequence",
     "synthetic", "seismic", "depth_migration", "well", "provenance", "facies", "checkpoint",
     "stability", "budget", "sequence",
-    "wave_currents", "longshore_drift", "overwash", "compaction", "dispersion", "growth",
+    "wave_currents", "longshore_drift", "overwash", "wave_mud", "compaction", "dispersion", "growth",
     "channel", "turbidity_current", "wave", "tectonics", "fault",
     "sheet_flow", "tide"};
   if (!checkKeys(root, "", known))
@@ -839,6 +840,8 @@ bool RunReader::readRun(const Value& root) {
   if ((v = root.find("longshore_drift")) && !readLongshoreDrift(*v))
     return false;
   if ((v = root.find("overwash")) && !readOverwash(*v))
+    return false;
+  if ((v = root.find("wave_mud")) && !readWaveMud(*v))
     return false;
   if ((v = root.find("compaction")) && !readCompaction(*v))
     return false;
@@ -1447,6 +1450,30 @@ bool RunReader::readOverwash(const Value& v) {
     return false;
   x = t.find("rate");
   return !x || number(*x, "[overwash] rate", o.rate);
+}
+
+bool RunReader::readWaveMud(const Value& v) {
+  Value t;
+  if (!single(v, "wave_mud",
+              {"height", "period", "critical_stress", "mud_strength"}, t))
+    return false;
+  WaveMudInput& m = in_.wave_mud;
+  m.on = true;
+  const Value *height = t.find("height"), *period = t.find("period");
+  if (!height != !period)
+    return fail(t, "[wave_mud] needs height and period together, or neither");
+  if (height && !number(*height, "[wave_mud] height", m.height))
+    return false;
+  if (period && !number(*period, "[wave_mud] period", m.period))
+    return false;
+  // 0 stands for a value that is not given
+  if (height && !(m.height > 0 && m.period > 0))
+    return fail(t, "[wave_mud] height and period must be above 0");
+  const Value* x = t.find("critical_stress");
+  if (x && !number(*x, "[wave_mud] critical_stress", m.critical_stress))
+    return false;
+  x = t.find("mud_strength");
+  return !x || number(*x, "[wave_mud] mud_strength", m.mud_strength);
 }
 
 bool RunReader::readCompaction(const Value& v) {

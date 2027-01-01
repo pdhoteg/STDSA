@@ -104,6 +104,8 @@ src/
     coast_values.h          values with which drift and overwash find the
                             coast
     overwash.h/.cxx         sand washed over thin bars
+    wave_mud.h/.cxx         mud that waves do not let rest, and where it
+                            settles
     slope_dispersion.h/.cxx [[dispersion]]: diffusivity of every class and
                             node from the groups (level, time, map)
     river_channel.h/.cxx    width, depth, slope and transport of a river

@@ -34,7 +34,11 @@ namespace stdsa {
 struct FivePoint {
   FivePoint(int nx, int ny);
 
-  void factor();
+  /// `dropped` is the part, 0 to 1, of the fill left out of the factor that
+  /// is taken off the pivots (modified incomplete Cholesky). Near 1 large
+  /// grids need far fewer iterations; at 1 the last pivot of a system that
+  /// is nearly singular can be 0
+  void factor(double dropped = 0.0);
   /// Solves for x from b, to 1e-12 of the size of b; false if it does not
   /// get there
   bool solve(const std::vector<double>& b, std::vector<double>& x) const;

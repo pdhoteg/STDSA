@@ -30,6 +30,7 @@ License
 #include "processes/overwash.h"
 #include "processes/shoreface.h"
 #include "processes/tides.h"
+#include "processes/wave_mud.h"
 #include "processes/wave_settings.h"
 #include "processes/wave_transport.h"
 
@@ -40,6 +41,9 @@ namespace {
 /// Rise of the sea in a step (m) above which bars can drown because the step
 /// is too long
 const double kMostRise = 0.2;
+
+/// Classes finer than this are mud, m
+const double kMud = 6.25e-5;
 
 class TidesLink : public Link {
 public:
@@ -147,10 +151,21 @@ public:
                 "give several directions with their shares of the time\n";
     }
     if (s_.in->overwash.on) describeOverwash(text);
+    if (s_.in->wave_mud.on) {
+      const WaveMudInput& m = s_.in->wave_mud;
+      text += "Mud under waves: rests where " +
+              (m.height > 0 ? "mean waves of " + numberText(m.height) +
+                                  " m and " + numberText(m.period) + " s"
+                            : std::string("waves of the mean height")) +
+              " press on the bed with less than " +
+              numberText(m.critical_stress) + " Pa; firm mud holds up to " +
+              numberText(m.mud_strength) + " Pa\n";
+    }
   }
 
   bool run(const Pass& pass, ModelState& state, Volumes& volumes,
            std::string& error) override {
+    if (first_layer_ == 0) first_layer_ = state.strata.layers();
     if (!sea_->make(pass, state, error)) return false;
     makeMaps(state);
     // Every round ends with a backward pass, so the current of a forward
@@ -162,6 +177,17 @@ public:
   }
 
   void report(std::string& text) const override {
+    if (s_.in->wave_mud.on) {
+      text += "Mud under waves: " + numberText(std::round(mud_taken_)) +
+              " m3 taken up, " + numberText(std::round(mud_settled_)) +
+              " m3 settled, " + numberText(std::round(mud_left_)) +
+              " m3 left over the edges, " +
+              numberText(std::round(mud_waits_)) + " m3 wait in the water\n";
+      if (unsolved_ > 0)
+        text += "WARNING: mud under waves: the spreading was not solved in " +
+                std::to_string(unsolved_) +
+                " pass(es); the mud waited in the water\n";
+    }
     if (!s_.in->longshore_drift.on) return;
     double waits = 0;
     for (const double v : waiting_.volume) waits += v;
@@ -190,6 +216,13 @@ public:
 
   void save(StateWriter& w) const override {
     w.put(next_increment_);
+    if (s_.in->wave_mud.on) {
+      w.put(first_layer_);
+      w.put(waiting_mud_);
+      for (const double v : {mud_taken_, mud_settled_, mud_left_, mud_waits_})
+        w.put(v);
+      w.put(unsolved_);
+    }
     w.put(waiting_.x);
     w.put(waiting_.y);
     w.put(waiting_.volume);
@@ -206,6 +239,13 @@ public:
   }
   void load(StateReader& r) override {
     r.get(next_increment_);
+    if (s_.in->wave_mud.on) {
+      r.get(first_layer_);
+      r.get(waiting_mud_);
+      for (double* v : {&mud_taken_, &mud_settled_, &mud_left_, &mud_waits_})
+        r.get(*v);
+      r.get(unsolved_);
+    }
     r.get(waiting_.x);
     r.get(waiting_.y);
     r.get(waiting_.volume);
@@ -372,6 +412,52 @@ private:
     return true;
   }
 
+  /// Mud rests only where the waves let it
+  bool moveMud(ModelState& state,
+               const std::vector<WaveCondition>& conditions,
+               const std::vector<WaveFieldResult>& fields, Volumes& volumes,
+               std::string& error) {
+    const WaveMudInput& in = s_.in->wave_mud;
+    WaveMudSettings settings;
+    settings.cellside = s_.cellside();
+    settings.sea_level = sea_->seaLevel();
+    settings.critical_stress = in.critical_stress;
+    settings.mud_strength = in.mud_strength;
+    settings.height = in.height;
+    settings.period = in.period;
+    settings.diameter = s_.grains.class_diameter;
+    // Rivers and plumes lay mud after the last pass of the waves, so the mud
+    // of the step before is fresh too. What was there before the first step
+    // never is
+    settings.fresh_from = std::max(first_layer_, state.strata.layers() - 1);
+    const int types = state.strata.types();
+    std::vector<double> before(types, 0.0);
+    for (std::size_t i = 0; i < waiting_mud_.size(); ++i)
+      before[i % types] += waiting_mud_[i];
+    const double area = s_.cellside() * s_.cellside();
+    WaveMudReport report;
+    if (!restMud(state.top, state.strata, conditions, fields, settings,
+                 waiting_mud_, report, error))
+      return false;
+    if (!error.empty()) {
+      // The mud of this call waits, and the next pass tries again
+      ++unsolved_;
+      error.clear();
+    }
+    // Waiting mud is outside the columns, as waiting sand
+    mud_waits_ = 0;
+    for (int t = 0; t < types; ++t) {
+      const double more = report.waiting[t] - before[t] * area;
+      volumes.brought[t] += std::max(0.0, -more);
+      volumes.left[t] += report.left[t] + std::max(0.0, more);
+      mud_taken_ += report.taken[t];
+      mud_settled_ += report.settled[t];
+      mud_left_ += report.left[t];
+      mud_waits_ += report.waiting[t];
+    }
+    return true;
+  }
+
   /// The conditions of the groups that move sediment, over the pass
   bool moveSediment(const Pass& pass, ModelState& state, Volumes& volumes,
                     std::string& error) {
@@ -409,6 +495,11 @@ private:
       waveDiffusivity(conditions, tables, fields, grains.class_settling_waves,
                       grains.class_porosity, sea_->roughness(), level, top,
                       grains.classes, d);
+      // Mud has no beach profile of its own: it moves by `moveMud`
+      if (s_.in->wave_mud.on)
+        for (long i = 0; i < static_cast<long>(top.n_elem); ++i)
+          for (int k = 0; k < grains.classes; ++k)
+            if (grains.class_diameter[k] < kMud) d[i * grains.classes + k] = 0;
     };
     ShorefaceSettings settings;
     settings.cellside = s_.cellside();
@@ -425,7 +516,8 @@ private:
     if (state.stability)
       state.stability->solved(Scheme::WaveDispersion, report.increments,
                               report.rejected, 0, report.largest_height);
-    return true;
+    return !s_.in->wave_mud.on ||
+           moveMud(state, conditions, fields, volumes, error);
   }
 
   const std::string name_ = "waves";
@@ -443,6 +535,11 @@ private:
   // Overwash
   double washed_ = 0, freed_ = 0;        // sand, and finer grains, m3
   double most_bars_ = 0;                 // length of coast in a pass, m
+  // Mud
+  int first_layer_ = 0;                  // layer of the first step, 0: none
+  std::vector<double> waiting_mud_;      // m, the types of a node together
+  double mud_taken_ = 0, mud_settled_ = 0, mud_left_ = 0, mud_waits_ = 0;
+  int unsolved_ = 0;                     // passes without a solution
 };
 
 std::vector<double> asVector(const Vec& v) {
@@ -519,6 +616,18 @@ void checkCoast(SettingsCheck& c) {
       c.fault("[overwash]", "needs cells no wider than width (" +
                                 numberText(o.width) +
                                 " m): wider ones cannot show a bar");
+  }
+  if (c.in.wave_mud.on) {
+    const WaveMudInput& m = c.in.wave_mud;
+    c.aboveZero("[wave_mud]", "critical_stress", m.critical_stress);
+    c.aboveZero("[wave_mud]", "mud_strength", m.mud_strength);
+    bool moves = false, mud = false;
+    for (const WaveGroup& group : c.in.wave.groups)
+      moves = moves || group.move_sediment;
+    for (const double d : c.in.sed_diameters) mud = mud || d / 1000.0 < kMud;
+    if (!moves)
+      c.fault("[wave_mud]", "needs a [[wave]] group that moves sediment");
+    if (!mud) c.fault("[wave_mud]", "needs a sediment finer than 0.0625 mm");
   }
   if (!checkSedimentWaveSettings(asVector(c.in.sed_roughness),
                                  asVector(c.in.sed_settling), c.classes,

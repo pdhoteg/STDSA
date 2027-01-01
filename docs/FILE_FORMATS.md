@@ -95,6 +95,7 @@ and `nan` are not supported. A key given twice is an error.
 | `[wave_currents]` `mixing` | longshore current driven by the waves, one table; needs `[[wave]]` (section 4v). `mixing`: constant M of the mixing by breaking waves, ν = M h (D_b/ρ)^(1/3) (Battjes 1975; default 0.5 after Goda 2006; 0: none). The result is a map of the current; sand along the coast comes with `[longshore_drift]`. The old keys `factor`, `sed_factor` and `max_depth` are refused |
 | `[longshore_drift]` `active_depth`, `sand_balance` | sand and gravel carried along the coast by the waves, one table, off when absent; needs `[[wave]]` with `move_sediment` and a sediment of at least 0.1 mm (section 4v). `active_depth` (m): depth to which the shoreface moves with the coast; absent or 0: from the heights of the waves. `sand_balance` (m³ per m of coast and year, pores included; negative: a loss): what the coast gives to or receives from the coast beyond the grid; absent: the edges decide it |
 | `[overwash]` `width`, `crest_height`, `rate` | storm waves that wash sand over thin bars, one table, off when absent; needs `[longshore_drift]` and cells no wider than `width` (section 4v). `width` (m, default 200): critical width, wider bars stay as they are; `crest_height` (m, default 2): height above the sea to which the top of a bar is built; `rate` (m³ per m of coast and year, default 5): greatest amount washed over |
+| `[wave_mud]` `height`, `period`, `critical_stress`, `mud_strength` | waves keep mud (finer than 0.0625 mm) out of shallow water, one table, off when absent; needs a `[[wave]]` group that moves sediment and a sediment finer than 0.0625 mm (section 4v). `height` (m) and `period` (s): mean waves of the coast, significant height in deep water, both or neither (neither: the mean of the `[[wave]]` conditions); `critical_stress` (Pa, default 0.08): up to which mud can rest; `mud_strength` (Pa, default 1): stress that firm mud withstands |
 | `[[sheet_flow]]` `factor`, `map`, `time_curve`, `sed_factor`, `plume_length` | unconfined flow from sources over the land: `map` (required) gives the sources, `factor` the water (m³/s) per unit of the map; the water runs downhill, split among the lower neighbours by slope, and carries `sed_factor` × discharge × slope × time (m³ per m³/s, unit slope and ka) of sand of 0.25 mm, and of a class with diameter d (mm) 0.25 / max(d, 0.1) times as much, as in the law of Engelund and Hansen (1967) at the same flow (0.1 mm is a chosen limit), eroding below and depositing (coarsest first) above that; at the sea coarse grains fill the water next to the entry up to sea level and fine ones spread as a plume, `plume_length` (m, default 2000) being the decay length of the finest sediment (others settle faster). `sed_factor` and `plume_length` are one value for all groups |
 | `[compaction]` `porosity`, `decay_length`, `grain_density` | mechanical compaction by burial, one table, one value per sediment each: porosity at the surface (0 to below 1) and the depth (m) at which it falls to 1/e of that (φ = φ0·e^(−z/c)); a layer takes the thickness-weighted mean of its sediments. A layer keeps its solid and thins as it goes deeper, after the other processes of the step; it does not swell when erosion unloads it, and buried again it compacts further only below the greatest depth it has had. `grain_density` (kg/m3, one value or one per sediment, default 2650) gives the weight of the deposits, grains and pores full of water, for `[flexure]` and `[salt]`. Typical values for deep burial: sand 0.49 and 3700 m, shale 0.63 and 1960 m, chalk 0.70 and 1400 m; young muds near the surface are looser and compact faster (example 25: 0.75 and 300 m) |
 | `[backstrip]` `grain_density`, `mantle_density`, `water_density` | backstripping after the last step, one table (section 4k; needs `[compaction]`): `grain_density` (kg/m3, one value or one per sediment, default 2650), `mantle_density` (default 3300), `water_density` (default 1030) |
@@ -1625,6 +1626,45 @@ bar of the start bed that lies at an angle to the grid should stand at least
 
 Limits of the overwash: no breaches and tidal inlets, no dunes and plants, no
 single storms. It reaches only `width` far, so it does not fill wide lagoons.
+
+**Mud under waves.** Without further input mud follows a beach profile of its
+grain size, as sand does, and can build belts near the beach where real
+coasts have a sandy floor. With the table `[wave_mud]` waves keep mud moving
+in shallow water, and it comes to rest in deeper or sheltered water.
+
+| Part | Law |
+|---|---|
+| mud | sediments finer than 0.0625 mm |
+| where it rests | where the greatest stress of the mean waves on the bed is at most `critical_stress`. Shelter and the loss of height on the way to the coast count |
+| stress | orbital speed of linear waves, with the larger of the smooth friction factor of Soulsby (1997) and the rough one of Swart (1974) |
+| fresh mud | the mud of this step and the one before is taken up where it cannot rest |
+| older mud | in a bed with at most 30 % mud, the mud of the active layer is taken up. A muddier bed is firm: only waves of `[[wave]]` that press with more than `mud_strength` cut it, until the sand left behind covers it |
+| settling | mud spreads through the water (mixing 100 m²/s, settling of flocs 1 mm/s) until it finds room. Over open edges it leaves the grid, over edges with land it does not. Water shallower than 2 cm lets none through |
+| no room | mud that finds no place, as in a small lake stirred to its bottom, waits in the water for the next step |
+
+```toml
+[wave_mud]
+# height = 1.0           # m, mean waves of the coast; absent: mean of [[wave]]
+# period = 7             # s
+# critical_stress = 0.08 # Pa: mud rests up to this stress
+# mud_strength = 1       # Pa: firm mud holds up to this stress
+```
+
+Give `height` and `period` if `[[wave]]` has only the waves that move most of
+the sand: these are higher than the mean, and mud would then rest too deep.
+
+The limit of 0.08 Pa is a published value (Dunbar and Barrett 2005, as used
+by George and Hill 2008) and is not fitted. On the 14 coasts of George and
+Hill (2008) the boundary between sand and mud comes out 11 m from the measured
+depth (root mean square, without the Nepean): up to 20 m too deep on coasts
+with high waves, up to 12 m too shallow on calm ones. `mud_strength`, the
+30 %, the mixing and the settling speed are assumptions.
+
+The log ends with the volumes taken up, settled, left over the edges and
+waiting; the volume balance counts them.
+
+Limits: no stirring by tides and currents, no mud that flows down the slope
+as a dense layer, and no mud carried into lagoons by tides.
 
 **The start surface.** Waves fill a shelf that is shallower than the profile
 at balance, and the shoreline then advances by kilometres without a river.

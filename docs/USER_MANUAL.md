@@ -481,6 +481,7 @@ profile: coarse grains keep a steeper shoreface than fine ones
 when they break at an angle. `[longshore_drift]` lets the waves carry sand
 along the coast, so that spits and one-sided deltas can grow.
 `[overwash]` lets storm waves wash sand over thin bars.
+`[wave_mud]` keeps mud out of shallow water that waves stir.
 Waves, currents and drift need no tuning factor: they follow from the height,
 period and direction of the waves and from the grains (FILE_FORMATS section
 4v).
@@ -516,6 +517,17 @@ the coast gains or, if negative, loses to its neighbours, in m³ per metre of
 coast and year. The edges of the grid then bring no sand of their own. For a
 bar that moves landward over soft ground use it together with
 `[[start_layer]]`: over rock the bar finds no new sand and breaks up.
+
+**Mud on the shelf.** Add a table `[wave_mud]` if mud should settle only
+where waves leave it in peace: below some depth, or in shelter. Give the mean
+waves of the coast with `height` and `period`, for they are lower than the
+waves that move most of the sand:
+
+```toml
+[wave_mud]
+height = 1    # m
+period = 7    # s
+```
 
 **Bars in a rising sea.** A thin bar drowns when the sea rises, unless storm
 waves wash sand over it. Add an empty table `[overwash]` next to

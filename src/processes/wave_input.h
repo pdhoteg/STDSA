@@ -65,4 +65,13 @@ struct OverwashInput {
   double rate = 5; // Greatest amount (m3 per m of coast and year)
 };
 
+/// [wave_mud]
+struct WaveMudInput {
+  bool on = false; // The table is given
+  double height = 0; // Mean waves of the coast: significant height (m)
+  double period = 0; // and period (s); both 0: the means of [[wave]]
+  double critical_stress = 0.08; // Up to which mud can rest (Pa)
+  double mud_strength = 1; // Of firm mud (Pa)
+};
+
 } // namespace stdsa

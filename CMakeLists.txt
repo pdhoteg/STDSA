@@ -213,6 +213,10 @@ if(STDSA_UNIT_TESTS)
     drift_moves_sides_100 drift_moves_sides_50 drift_moves_sides_25 no_bar
     lagoon_side lee exposure diagonal classes rock volume symmetry threads
     refused)
+  # Mud that waves do not let rest
+  stdsa_wave_test(wave_mud_test stress coasts_law coasts_runs mud_supply
+    spreading edges film solver filling sandy_bed firm_bed start_layers
+    closed_lake shelter volumes mirror_turn repeat threads refused)
   stdsa_wave_test(coast_corner_test four_directions set_100 set_fifth set_50
     set_single set_single_fifth long_600 long_1000 single_50 waiting threads)
   # These run up to 8 beds side by side
@@ -241,7 +245,8 @@ if(STDSA_UNIT_TESTS)
   foreach(name balance_test continue_test crust_test links_test measures_test
       restart_test stop_test tables_test
       run_loop_test run_test settings_test speed_test start_test
-      step_plan_test threads_test overwash_run_test start_layer_run_test)
+      step_plan_test threads_test overwash_run_test start_layer_run_test
+      wave_mud_run_test)
     add_executable(${name} tests/unit/${name}.cxx)
     target_include_directories(${name} PRIVATE ${PROJECT_SOURCE_DIR})
     target_link_libraries(${name} PRIVATE stdsa_core Threads::Threads)
@@ -261,6 +266,10 @@ if(STDSA_UNIT_TESTS)
   foreach(part washes restarts settings)
     add_test(NAME unit_overwash_run_test_${part}
       COMMAND overwash_run_test ${part})
+  endforeach()
+  foreach(part moves restarts start_layers settings)
+    add_test(NAME unit_wave_mud_run_test_${part}
+      COMMAND wave_mud_run_test ${part})
   endforeach()
   foreach(part written restarts parts balance settings)
     add_test(NAME unit_start_layer_run_test_${part}
